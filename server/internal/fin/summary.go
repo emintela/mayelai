@@ -120,6 +120,20 @@ func (s *Service) Summary(ctx context.Context, user string, today time.Time) (st
 		}
 	}
 
+	if o.Safe != nil {
+		fmt.Fprintf(&b, "\nSAFE TO SPEND until %s: %s (bank cash %s, minus bills still expected this month %s, minus what budgets keep for the rest of the month %s), about %s a day.\n",
+			o.Safe.Until, Amount(o.Safe.SafeCents, cur), Amount(o.Safe.CashCents, cur), Amount(o.Safe.BillsCents, cur), Amount(o.Safe.BudgetsCents, cur), Amount(o.Safe.PerDayCents, cur))
+	}
+
+	if sh, err := s.SentHome(ctx, user, today); err == nil && sh.SixMonthsCents > 0 {
+		fmt.Fprintf(&b, "\nMONEY SENT HOME (transfers through remittance services; usually family abroad): this month %s, last month %s, last 6 months %s.",
+			Amount(sh.MonthCents, cur), Amount(sh.LastMonthCents, cur), Amount(sh.SixMonthsCents, cur))
+		for _, x := range sh.ByService {
+			fmt.Fprintf(&b, " %s %s;", x.Category, Amount(x.Cents, cur))
+		}
+		b.WriteString(" Treat this as an important commitment, not waste.\n")
+	}
+
 	if txns, err := s.Transactions(ctx, user, TxnQuery{Limit: 30}); err == nil && len(txns) > 0 {
 		b.WriteString("\nLAST 30 TRANSACTIONS (positive = money out):\n")
 		for _, t := range txns {

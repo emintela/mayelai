@@ -23,6 +23,7 @@ import {
   useHidden,
   useTips,
 } from "./shared";
+import { SafeCard, SentHomeCard, useSentHome } from "./insights";
 
 const TABS = ["overview", "accounts", "transactions"];
 const TYPE_ICON = { depository: Wallet, credit: CreditCard, loan: Landmark, investment: LineChart, other: Wallet };
@@ -129,6 +130,7 @@ function Overview({ fin, hidden, toggle, goTab }) {
   const cats = o.month.by_category.slice(0, 6);
   const budget = useBudgetTotal();
   const tips = useTips(o);
+  const sentHome = useSentHome();
   const total = Math.max(o.month.spent_cents, 1);
   return (
     <>
@@ -164,6 +166,7 @@ function Overview({ fin, hidden, toggle, goTab }) {
         <ConnectButton fin={fin} label={t("finAddAccount")} className="mt-3 min-h-11 w-full border border-os-brand/20 bg-os-brand-soft text-os-brand-ink hover:bg-os-brand-soft" />
       </section>
 
+      <SafeCard o={o} hidden={hidden} />
       <SpendCard o={o} hidden={hidden} budgetCents={budget} />
       <Link to="/onsave/budget" className={cn(card, "flex items-center gap-3 px-4 py-3 transition hover:border-os-brand/40")}>
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-os-brand-soft text-os-brand">
@@ -176,6 +179,7 @@ function Overview({ fin, hidden, toggle, goTab }) {
         <ChevronRight className="h-5 w-5 text-os-muted" aria-hidden="true" />
       </Link>
       <TipsCard data={tips} hidden={hidden} />
+      <SentHomeCard data={sentHome} hidden={hidden} />
 
       {cats.length > 0 && (
         <section className={cn(card, "space-y-3 p-4")}>

@@ -6,6 +6,7 @@ import { useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { lastSeenActivity } from "./Activity";
+import { SafeCard } from "./fin/insights";
 import { ConnectCard, HideButton, SpendCard, TipsCard, accountCount, hasBanks, shown, useBudgetTotal, useFin, useHidden, useTips } from "./fin/shared";
 import { Avatar, LogoMark, card, dueItems, money, nextPayout } from "./ui";
 
@@ -171,6 +172,9 @@ export default function Dashboard() {
       {hasBanks(o) ? (
         <>
           <NetWorth o={o} hidden={hidden} toggle={toggle} />
+          <Link to="/onsave/fin" className="block">
+            <SafeCard o={o} hidden={hidden} />
+          </Link>
           <Link to="/onsave/fin" className="block">
             <SpendCard o={o} hidden={hidden} budgetCents={budget} />
           </Link>

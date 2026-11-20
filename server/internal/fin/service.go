@@ -389,7 +389,8 @@ type Overview struct {
 		LastMonthCents int64           `json:"last_month_cents"` // spent over the same days last month
 		ByCategory     []CategorySpend `json:"by_category"`
 	} `json:"month"`
-	Recent []Txn `json:"recent"`
+	Recent []Txn        `json:"recent"`
+	Safe   *SafeToSpend `json:"safe"` // nil without bank cash
 }
 
 func (s *Service) Overview(ctx context.Context, user string, today time.Time) (*Overview, error) {
@@ -491,8 +492,15 @@ func (s *Service) Overview(ctx context.Context, user string, today time.Time) (*
 	if err != nil {
 		return nil, err
 	}
-	o.Recent, err = s.Transactions(ctx, user, TxnQuery{Limit: 8})
-	return o, err
+	if o.Recent, err = s.Transactions(ctx, user, TxnQuery{Limit: 8}); err != nil {
+		return nil, err
+	}
+	if len(o.Banks) > 0 {
+		if o.Safe, err = s.SafeToSpend(ctx, user, today); err != nil {
+			return nil, err
+		}
+	}
+	return o, nil
 }
 
 func keys(m map[string]bool) []string {

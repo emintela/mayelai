@@ -26,6 +26,7 @@ import (
 //	DELETE /api/fin/budgets/:category               POST /api/fin/budgets/suggest {cut: 0|10|20, today}
 //	POST   /api/fin/budgets/plan {budgets: [{category, amount_cents}]}
 //	GET    /api/fin/tips?today=
+//	GET    /api/fin/sent-home?today=     money sent through remittance services
 func registerFin(api fiber.Router, d Deps) {
 	f := api.Group("/fin")
 	// Using AI Fin keeps the person's banks connected (see StartFinSync).
@@ -192,6 +193,13 @@ func registerFin(api fiber.Router, d Deps) {
 		return c.JSON(fiber.Map{"saved": n})
 	})
 	registerFinAlerts(f, d, on)
+	f.Get("/sent-home", on, func(c fiber.Ctx) error {
+		v, err := d.Fin.SentHome(c.Context(), auth.UserID(c), clientToday(c.Query("today")))
+		if err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(v)
+	})
 	f.Get("/tips", on, func(c fiber.Ctx) error {
 		tips, err := d.Fin.Tips(c.Context(), auth.UserID(c), clientToday(c.Query("today")))
 		if err != nil {

@@ -106,6 +106,7 @@ export function useApi() {
       finDeleteBudget: (category) => request("delete", `/api/fin/budgets/${encodeURIComponent(category)}`),
       finApplyPlan: (budgets) => request("post", "/api/fin/budgets/plan", { data: { budgets } }),
       finSuggestBudgets: (cut, today) => request("post", "/api/fin/budgets/suggest", { data: { cut, today } }),
+      finSentHome: (today) => request("get", "/api/fin/sent-home", { params: { today } }),
       finTips: (today) => request("get", "/api/fin/tips", { params: { today } }),
       finAlerts: () => request("get", "/api/fin/alerts"),
       finAlertsRead: () => request("post", "/api/fin/alerts/read"),
