@@ -41,6 +41,23 @@ const financeGuide = `The user switched on "My Finances". Below is their real fi
 
 `
 
+// modelFor picks the model, reasoning effort and reply budget for a mode.
+// "My Finances" uses a stronger model: its answers do math on real money and
+// propose budgets people create in one tap.
+func (s *Service) modelFor(mode string) (model, effort string, maxTokens int) {
+	model, effort, maxTokens = s.cfg.ChatModel, s.cfg.ReasoningEffort, s.cfg.MaxOutputTokens
+	switch mode {
+	case ModeSearch:
+		model = s.cfg.SearchModel
+	case ModeFinance:
+		if s.cfg.FinanceModel != "" {
+			model, effort = s.cfg.FinanceModel, s.cfg.FinanceReasoningEffort
+		}
+		maxTokens = max(maxTokens, s.cfg.FinanceMaxOutputTokens)
+	}
+	return model, effort, maxTokens
+}
+
 // LimitError is returned when the user has used up a daily limit.
 type LimitError struct {
 	Kind string // "messages" or "searches"
@@ -125,10 +142,7 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text, mode s
 	if mode == ModeSearch && hasVisual(files) {
 		return nil, attachErr("Photos and PDFs can't be used with Search. Switch to Instant to ask about them.")
 	}
-	model := s.cfg.ChatModel
-	if mode == ModeSearch {
-		model = s.cfg.SearchModel
-	}
+	model, effort, maxTokens := s.modelFor(mode)
 
 	// Cost saver: identical first questions in a new chat reuse a cached answer.
 	cacheKey := ""
@@ -187,8 +201,8 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text, mode s
 		res, err := s.oa.Chat(ctx, openai.ChatRequest{
 			Model:               model,
 			Messages:            s.buildPrompt(conv, st.History, text, files, finance),
-			MaxCompletionTokens: s.cfg.MaxOutputTokens,
-			ReasoningEffort:     s.cfg.ReasoningEffort,
+			MaxCompletionTokens: maxTokens,
+			ReasoningEffort:     effort,
 			PromptCacheKey:      "mayelai-chat",
 			WebSearchOptions:    searchOptions(mode),
 		})

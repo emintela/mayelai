@@ -26,7 +26,11 @@ type Config struct {
 	SearchModel     string // web-search-enabled model, used only when the user asks for AI Search
 	SummaryModel    string // model used to summarize old history
 	ReasoningEffort string // for reasoning models (gpt-5 family); "" = don't send
-	SystemPrompt    string
+	// "My Finances" chats: a stronger model, since answers do math on real money.
+	FinanceModel           string
+	FinanceReasoningEffort string
+	FinanceMaxOutputTokens int // reasoning tokens count too, so more room than MaxOutputTokens
+	SystemPrompt           string
 
 	// Main public domain (e.g. "mayelai.com"); requests to RedirectHosts are
 	// redirected there. Empty = no redirects.
@@ -84,12 +88,15 @@ func Load() Config {
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		StaticDir:   os.Getenv("STATIC_DIR"),
 
-		OpenAIKey:       os.Getenv("OPENAI_API_KEY"),
-		ChatModel:       env("OPENAI_MODEL", "gpt-5-nano"),
-		SearchModel:     env("OPENAI_SEARCH_MODEL", "gpt-5-search-api"),
-		SummaryModel:    env("OPENAI_SUMMARY_MODEL", "gpt-5-nano"),
-		ReasoningEffort: env("OPENAI_REASONING_EFFORT", "minimal"),
-		SystemPrompt:    env("SYSTEM_PROMPT", DefaultSystemPrompt),
+		OpenAIKey:              os.Getenv("OPENAI_API_KEY"),
+		ChatModel:              env("OPENAI_MODEL", "gpt-5-nano"),
+		SearchModel:            env("OPENAI_SEARCH_MODEL", "gpt-5-search-api"),
+		SummaryModel:           env("OPENAI_SUMMARY_MODEL", "gpt-5-nano"),
+		ReasoningEffort:        env("OPENAI_REASONING_EFFORT", "minimal"),
+		FinanceModel:           env("OPENAI_FINANCE_MODEL", "gpt-5-mini"),
+		FinanceReasoningEffort: env("OPENAI_FINANCE_REASONING_EFFORT", "low"),
+		FinanceMaxOutputTokens: envInt("FINANCE_MAX_OUTPUT_TOKENS", 6000),
+		SystemPrompt:           env("SYSTEM_PROMPT", DefaultSystemPrompt),
 
 		CanonicalHost:     strings.ToLower(os.Getenv("CANONICAL_HOST")),
 		RedirectHosts:     list(os.Getenv("REDIRECT_HOSTS")),
