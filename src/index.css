@@ -249,3 +249,76 @@ html {
     font-family: Montserrat, ui-sans-serif, system-ui, sans-serif;
   }
 }
+
+/* Landing page (mayelai.com) motion; all of it stops for reduced motion. */
+.lp-reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 0.7s ease,
+    transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.lp-reveal[data-shown] {
+  opacity: 1;
+  transform: none;
+}
+@keyframes lp-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+.lp-float {
+  animation: lp-float 6s ease-in-out infinite;
+}
+.lp-float-slow {
+  animation: lp-float 8s ease-in-out infinite reverse;
+}
+@keyframes lp-progress {
+  from {
+    width: 0;
+  }
+  to {
+    width: 100%;
+  }
+}
+.lp-progress {
+  animation: lp-progress linear forwards;
+}
+@keyframes lp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.lp-spin-slow {
+  animation: lp-spin 60s linear infinite;
+  transform-origin: center;
+}
+@keyframes lp-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(11, 122, 85, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(11, 122, 85, 0);
+  }
+}
+.lp-pulse {
+  animation: lp-pulse 2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .lp-float,
+  .lp-float-slow,
+  .lp-spin-slow,
+  .lp-pulse {
+    animation: none;
+  }
+}

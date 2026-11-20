@@ -18,6 +18,8 @@ function ClerkProviderWithRoutes({ children }) {
     <ClerkProvider
       publishableKey={CLERK_PUBLISHABLE_KEY}
       navigate={(to) => navigate(to)}
+      signInFallbackRedirectUrl="/onsave"
+      signUpFallbackRedirectUrl="/onsave"
       appearance={{ variables: { colorPrimary: "#6d4fe0" } }}
     >
       {children}

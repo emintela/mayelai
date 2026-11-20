@@ -4,6 +4,7 @@ import ProtectedLayout from "@/layouts/ProtectedLayout";
 import SignInPage from "@/pages/SignInPage";
 import SignUpPage from "@/pages/SignUpPage";
 import { PrivacyPage, TermsPage } from "@/pages/LegalPage";
+import LandingPage from "@/pages/landing/LandingPage";
 import ChatPage from "@/pages/chat/ChatPage";
 import WebSearchPage from "@/pages/WebSearchPage";
 import SettingsPage from "@/pages/SettingsPage";
@@ -52,7 +53,7 @@ function App() {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
       <Routes>
-        <Route path="/" element={<Navigate to="/chat" replace />} />
+        <Route path="/" element={<LandingPage />} />
         <Route path="/sign-in/*" element={<SignInPage />} />
         <Route path="/sign-up/*" element={<SignUpPage />} />
         <Route path="/privacy" element={<PrivacyPage />} />
@@ -99,7 +100,7 @@ function App() {
         <Route path="/likelemba/new" element={<Navigate to="/onsave/new" replace />} />
         <Route path="/likelemba/:id" element={<OldGroup />} />
         <Route element={<ProtectedLayout />}>
-          <Route path="/dashboard" element={<Navigate to="/chat" replace />} />
+          <Route path="/dashboard" element={<Navigate to="/onsave" replace />} />
           {/* One route with an optional id so the page isn't remounted when a new chat gets its URL */}
           <Route path="/chat/:conversationId?" element={<ChatPage />} />
           <Route path="/websearch" element={<WebSearchPage />} />
