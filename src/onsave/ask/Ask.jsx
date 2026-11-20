@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Brain, History, Loader2, MessageSquare, Search, SquarePen, Sparkles, Trash2, Wallet, X } from "lucide-react";
 import ChatComposer from "@/components/chat-composer";
@@ -16,6 +16,8 @@ import { PlanCard } from "./PlanCard";
 const SUGGESTIONS = ["osaIdea1", "osaIdea2", "osaIdea3", "osaIdea4"];
 const FIN_SUGGESTIONS = ["chatFinIdea1", "chatFinIdea2", "chatFinIdea3", "chatFinIdea4"];
 const FIN_KEY = "mayelai.chatFinance";
+// A money question asked in "General": offer to answer it with their finances.
+const MONEY_RE = /\b(save|saving|budget|spend|spent|money|bank|bills?|subscriptions?|income|salary|debts?|loans?|expenses?|afford)|épargn|économ|dépens|argent|banque|factur|abonnement|revenu|dette|prêt/i;
 
 // "General" or "My Finances": remembered on this device; ?fin=1 opens My Finances.
 function useFinanceMode() {
@@ -159,6 +161,21 @@ function AskScreen() {
   // In My Finances, a normal message goes with the person's money data.
   const send = (text, m = "chat", attachments) => rawSend(text, finance && m === "chat" ? "finance" : m, attachments);
   const ideas = finance ? FIN_SUGGESTIONS : SUGGESTIONS;
+  const last = messages[messages.length - 1];
+  const lastAsk = [...messages].reverse().find((m) => m.role === "user");
+  const offerFinance =
+    !finance && !pending && last?.role === "assistant" && !last.error && lastAsk?.metadata?.mode !== "finance" && MONEY_RE.test(lastAsk?.content || "");
+  // Reopening a My Finances conversation switches My Finances back on (once per conversation).
+  const synced = useRef(null);
+  useEffect(() => {
+    if (loadingChat || !conversationId || synced.current === conversationId || !lastAsk) return;
+    synced.current = conversationId;
+    if (lastAsk.metadata?.mode === "finance") setFinance(true);
+  }, [conversationId, loadingChat, lastAsk, setFinance]);
+  const askWithFinances = () => {
+    setFinance(true);
+    rawSend(lastAsk.content, "finance");
+  };
   const isEmpty = messages.length === 0 && !pending && !loadingChat && !loadError;
   const remaining = quota && quota.limit > 0 ? Math.max(quota.limit - quota.used, 0) : null;
 
@@ -282,6 +299,15 @@ function AskScreen() {
 
       <div className="shrink-0 border-t border-os-line bg-os-bg/95 backdrop-blur-md">
         <div className="mx-auto w-full max-w-lg px-3 pt-2" style={{ paddingBottom: "max(env(safe-area-inset-bottom), 10px)" }}>
+          {offerFinance && (
+            <button
+              type="button"
+              onClick={askWithFinances}
+              className="mb-2 flex w-full items-center justify-center gap-2 rounded-full bg-os-money-soft py-2 text-sm font-semibold text-os-money"
+            >
+              <Wallet className="h-4 w-4" /> {t("chatFinRetry")}
+            </button>
+          )}
           {showSearchButton && (
             <button
               type="button"
