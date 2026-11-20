@@ -59,6 +59,14 @@ func finAlertMessage(a fin.Alert, lang string) push.Message {
 	case "bill_due":
 		m.Title = pick(lang, "Bill coming up", "Facture à venir")
 		m.Body = pick(lang, a.Name+" (about "+amt+") is due in the next few days.", a.Name+" (environ "+amt+") arrive dans les prochains jours.")
+	case "card_due":
+		m.Title = pick(lang, "Payment due soon", "Paiement bientôt dû")
+		m.Body = pick(lang, a.Name+": minimum payment of "+amt+" is due in the next few days.", a.Name+" : paiement minimum de "+amt+" dû dans les prochains jours.")
+		m.URL = "/onsave/debt"
+	case "payment_overdue":
+		m.Title = pick(lang, "Payment overdue", "Paiement en retard")
+		m.Body = pick(lang, a.Name+" has a late payment. Pay at least "+amt+" to avoid more fees.", a.Name+" a un paiement en retard. Payez au moins "+amt+" pour éviter d'autres frais.")
+		m.URL = "/onsave/debt"
 	case "bank_inactive":
 		m.Title = pick(lang, "Still using AI Fin?", "Vous utilisez encore AI Fin ?")
 		m.Body = pick(lang, "We'll disconnect "+a.Name+" in 15 days unless you open Mayel'AI. You can reconnect anytime.",

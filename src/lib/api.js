@@ -96,7 +96,11 @@ export function useApi() {
       pushTest: () => request("post", "/api/push/test"),
       pushDevice: (token, platform, lang) => request("post", "/api/push/device", { data: { token, platform, lang } }),
       finOverview: (today) => request("get", "/api/fin", { params: { today } }),
-      finLinkToken: (itemId, lang) => request("post", "/api/fin/link-token", { data: { item_id: itemId || "", lang } }),
+      finLinkToken: (itemId, lang, liabilities = false) =>
+        request("post", "/api/fin/link-token", { data: { item_id: itemId || "", lang, ...(liabilities ? { liabilities } : {}) } }),
+      finDebts: (extra, today) => request("get", "/api/fin/debts", { params: { extra, today } }),
+      finDebtsEnable: () => request("post", "/api/fin/debts/enable"),
+      finSetDebt: (accountId, apr, minCents) => request("put", `/api/fin/debts/${accountId}`, { data: { apr, min_cents: minCents } }),
       finConnect: (publicToken, institution, today) =>
         request("post", "/api/fin/connect", { data: { public_token: publicToken, institution: institution || { id: "", name: "" }, today } }),
       finRefresh: (today) => request("post", "/api/fin/refresh", { data: { today } }),

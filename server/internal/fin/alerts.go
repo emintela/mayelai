@@ -17,6 +17,8 @@ import (
 //	low_balance   bank cash fell under their limit
 //	large_charge  one charge at or above their limit
 //	bill_due      a recurring payment is expected in the next 3 days
+//	card_due      a card or loan payment is due in the next 3 days (debt planner on)
+//	payment_overdue  a card or loan payment is late
 //	bank_inactive a bank will be disconnected soon (no use for a long time)
 //	bank_removed  that bank was disconnected
 type Alert struct {
@@ -171,6 +173,35 @@ func (s *Service) checkAlerts(ctx context.Context, user string, today time.Time,
 	}
 
 	if set.Bills {
+		// Cards and loans: the exact due date and minimum from the bank.
+		rows, err := s.pool.Query(ctx, `SELECT a.id, a.name, d.due_date, coalesce(d.user_min_cents, d.min_cents, 0), d.overdue, a.currency
+			FROM fin_debts d JOIN fin_accounts a ON a.id = d.account_id
+			WHERE d.user_id = $1 AND a.current_cents > 0 AND (d.overdue OR (d.due_date BETWEEN $2::date AND $3::date))`,
+			user, today, today.AddDate(0, 0, 3))
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id uuid.UUID
+			var name, c string
+			var due *time.Time
+			var minCents int64
+			var overdue bool
+			if err := rows.Scan(&id, &name, &due, &minCents, &overdue, &c); err != nil {
+				rows.Close()
+				return err
+			}
+			if overdue {
+				found = append(found, Alert{Kind: "payment_overdue", Name: clip(name, 60), AmountCents: minCents, Currency: c, key: "overdue:" + id.String() + ":" + month})
+			} else if due != nil && minCents > 0 {
+				found = append(found, Alert{Kind: "card_due", Name: clip(name, 60), AmountCents: minCents, Currency: c, key: "due:" + id.String() + ":" + due.Format("2006-01-02")})
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
 		rec, err := s.Recurring(ctx, user, cur, today)
 		if err != nil {
 			return err

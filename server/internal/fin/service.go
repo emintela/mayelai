@@ -33,6 +33,8 @@ type Service struct {
 	retryEvery time.Duration
 	retryTimes int
 	notifier   Notifier // new alerts go here (push)
+	// liabilities: card and loan details (Plaid Liabilities) for the debt planner.
+	liabilities bool
 }
 
 // New returns nil (AI Fin off) when plaid is nil. tokenKey encrypts access tokens.
@@ -70,7 +72,11 @@ func (s *Service) LinkToken(ctx context.Context, user, lang, itemID string) (str
 			return "", fmt.Errorf("%w: you can connect up to %d banks", ErrInvalid, maxItemsPerUser)
 		}
 	}
-	return s.plaid.LinkToken(ctx, user, lang, access)
+	var consent []string
+	if access == "" && s.liabilities {
+		consent = []string{"liabilities"} // the debt planner can then ask for it without another Plaid screen
+	}
+	return s.plaid.LinkToken(ctx, user, lang, access, consent)
 }
 
 // Connect finishes Link: swaps the public token, saves the bank, and loads
@@ -212,6 +218,7 @@ func (s *Service) sync(ctx context.Context, it *item) error {
 		return err
 	}
 	now := s.now().UTC()
+	s.maybeRefreshDebts(ctx, it.id)
 	if err := s.checkAlerts(ctx, it.user, time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), added); err != nil {
 		log.Printf("[FIN] alerts for %s: %v", it.id, err)
 	}

@@ -89,6 +89,7 @@ func main() {
 			log.Printf("[FIN] bank connections off: %v", err)
 			finSvc = nil
 		}
+		finSvc.WithLiabilities(cfg.PlaidLiabilities)
 	}
 
 	pushSvc := push.New(store.Pool(), push.Config{

@@ -24,6 +24,9 @@ type fakePlaid struct {
 	removed bool
 	page    int
 	notYet  int // answer NOT_READY this many times first
+	// Liabilities: noConsent answers ADDITIONAL_CONSENT_REQUIRED; consent is the last link token's additional_consented_products.
+	noConsent bool
+	consent   []any
 }
 
 func (f *fakePlaid) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +47,7 @@ func (f *fakePlaid) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/link/token/create":
+		f.consent, _ = body["additional_consented_products"].([]any)
 		if body["access_token"] != nil && body["access_token"] != "access-sandbox-1" {
 			w.WriteHeader(400)
 			return
@@ -82,6 +86,16 @@ func (f *fakePlaid) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				{"transaction_id":"t1","account_id":"chk","date":"2026-11-03","name":"UBER 063015","merchant_name":"Uber","amount":30,"iso_currency_code":"USD","personal_finance_category":{"primary":"TRANSPORTATION"}}
 				],"removed":[{"transaction_id":"t2"}],"next_cursor":"c3","has_more":false}`)
 		}
+	case "/liabilities/get":
+		if f.noConsent {
+			w.WriteHeader(400)
+			_, _ = io.WriteString(w, `{"error_type":"ITEM_ERROR","error_code":"ADDITIONAL_CONSENT_REQUIRED","error_message":"consent"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"liabilities":{"credit":[{"account_id":"cc","aprs":[
+			{"apr_percentage":29.99,"apr_type":"cash_apr"},{"apr_percentage":24.99,"apr_type":"purchase_apr"}],
+			"is_overdue":false,"minimum_payment_amount":35,"next_payment_due_date":"2026-11-12","last_statement_balance":410.25}],
+			"student":null,"mortgage":null}}`)
 	case "/item/remove":
 		f.removed = true
 		_, _ = io.WriteString(w, `{}`)

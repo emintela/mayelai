@@ -134,6 +134,30 @@ func (s *Service) Summary(ctx context.Context, user string, today time.Time) (st
 		b.WriteString(" Treat this as an important commitment, not waste.\n")
 	}
 
+	if dv, err := s.Debts(ctx, user, 10000, today); err == nil && len(dv.Debts) > 0 {
+		b.WriteString("\nDEBTS (cards and loans with a balance; rate source: bank, typed by the user, or an estimate):\n")
+		for _, d := range dv.Debts {
+			due := ""
+			if d.DueDate != "" {
+				due = ", next due " + d.DueDate
+			}
+			if d.Overdue {
+				due += ", OVERDUE"
+			}
+			fmt.Fprintf(&b, "- %s %s: owes %s at %.2f%% APR (%s), minimum %s a month (%s)%s\n",
+				d.Bank, d.Name, Amount(d.BalanceCents, cur), d.APR, d.APRSource, Amount(d.MinCents, cur), d.MinSource, due)
+		}
+		m, a, sb := dv.Plans["minimum"], dv.Plans["avalanche"], dv.Plans["snowball"]
+		plan := func(p PayoffPlan) string {
+			if p.Never {
+				return "never paid off (payments don't cover the interest)"
+			}
+			return fmt.Sprintf("debt-free in %d months, %s interest", p.Months, Amount(p.InterestCents, cur))
+		}
+		fmt.Fprintf(&b, "Payoff: minimums only: %s. With 100 more a month, highest rate first (avalanche): %s; smallest balance first (snowball): %s. The Debt planner in AI Fin shows this for any extra amount.\n",
+			plan(m), plan(a), plan(sb))
+	}
+
 	if txns, err := s.Transactions(ctx, user, TxnQuery{Limit: 30}); err == nil && len(txns) > 0 {
 		b.WriteString("\nLAST 30 TRANSACTIONS (positive = money out):\n")
 		for _, t := range txns {

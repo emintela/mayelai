@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Bell, CheckCircle2, ChevronRight, CreditCard, PieChart, Landmark, LineChart, Loader2, RefreshCw, Search, Sparkles, Trash2, Wallet } from "lucide-react";
+import { AlertTriangle, Bell, CheckCircle2, ChevronRight, CreditCard, PieChart, Landmark, LineChart, Loader2, RefreshCw, Search, Sparkles, Trash2, TrendingDown, Wallet } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -178,6 +178,18 @@ function Overview({ fin, hidden, toggle, goTab }) {
         </span>
         <ChevronRight className="h-5 w-5 text-os-muted" aria-hidden="true" />
       </Link>
+      {o.owed_cents > 0 && (
+        <Link to="/onsave/debt" className={cn(card, "flex items-center gap-3 px-4 py-3 transition hover:border-os-brand/40")}>
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-os-brand-soft text-os-brand">
+            <TrendingDown className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold">{t("debTitle")}</span>
+            <span className="block truncate text-[13px] text-os-muted">{t("debLink", { amount: shown(hidden, money(o.owed_cents, o.currency, lang)) })}</span>
+          </span>
+          <ChevronRight className="h-5 w-5 text-os-muted" aria-hidden="true" />
+        </Link>
+      )}
       <TipsCard data={tips} hidden={hidden} />
       <SentHomeCard data={sentHome} hidden={hidden} />
 

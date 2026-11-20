@@ -50,6 +50,9 @@ type Config struct {
 	APNsKey, APNsKeyID, APNsTeamID, APNsTopic string
 	// AI Fin (Plaid). PlaidEnv: sandbox | production. FinTokenKey: base64 32-byte key encrypting Plaid tokens.
 	PlaidClientID, PlaidSecret, PlaidEnv, FinTokenKey string
+	// PlaidLiabilities: card and loan details for the debt planner (needs Liabilities enabled in Plaid).
+	// PLAID_LIABILITIES=on|off; default on in sandbox, off in production until Plaid enables it.
+	PlaidLiabilities bool
 	// Text alerts (Twilio): account SID, auth token, and a sender number (E.164) or Messaging Service SID.
 	TwilioSID, TwilioToken, TwilioFrom, TwilioService string
 	StripeSecretKey                                   string
@@ -119,6 +122,7 @@ func Load() Config {
 		PlaidSecret:         os.Getenv("PLAID_SECRET"),
 		PlaidEnv:            env("PLAID_ENV", "sandbox"),
 		FinTokenKey:         os.Getenv("FIN_TOKEN_KEY"),
+		PlaidLiabilities:    onOff(os.Getenv("PLAID_LIABILITIES"), env("PLAID_ENV", "sandbox") == "sandbox"),
 		TwilioSID:           os.Getenv("TWILIO_ACCOUNT_SID"),
 		TwilioToken:         os.Getenv("TWILIO_AUTH_TOKEN"),
 		TwilioFrom:          os.Getenv("TWILIO_FROM"),
@@ -224,4 +228,15 @@ func list(s string) []string {
 // BillingEnabled reports whether Stripe is configured.
 func (c Config) BillingEnabled() bool {
 	return c.StripeSecretKey != "" && c.StripeWebhookSecret != "" && c.StripeProPriceID != ""
+}
+
+// onOff reads "on"/"true"/"1" or "off"/"false"/"0", else def.
+func onOff(v string, def bool) bool {
+	switch v {
+	case "on", "true", "1":
+		return true
+	case "off", "false", "0":
+		return false
+	}
+	return def
 }

@@ -38,7 +38,7 @@ func TestSentHomeAndSafeToSpend(t *testing.T) {
 	}
 	add("r1", "2026-11-04", "REMITLY* 4411", "Remitly", 20000, "TRANSFER_OUT")
 	add("r2", "2026-10-15", "WESTERN UNION 8823", "", 15000, "TRANSFER_OUT")
-	add("r3", "2026-11-02", "Wisely Bank fee", "", 5000, "TRANSFER_OUT")     // not a remittance
+	add("r3", "2026-11-02", "Wisely Bank fee", "", 5000, "TRANSFER_OUT")       // not a remittance
 	add("r4", "2026-11-03", "Remitly refund", "Remitly", -3000, "TRANSFER_IN") // money in
 	add("r5", "2026-04-20", "Remitly", "Remitly", 9900, "TRANSFER_OUT")        // older than 6 months
 	add("n1", "2026-09-12", "Netflix", "Netflix", 1599, "ENTERTAINMENT")

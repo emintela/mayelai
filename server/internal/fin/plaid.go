@@ -76,8 +76,10 @@ func (p *Plaid) call(ctx context.Context, path string, body map[string]any, out 
 }
 
 // LinkToken starts Plaid Link for one user. accessToken (optional) opens
-// Link in update mode to fix a connection that needs a new sign-in.
-func (p *Plaid) LinkToken(ctx context.Context, userID, lang, accessToken string) (string, error) {
+// Link in update mode to fix a connection that needs a new sign-in. consent
+// asks permission for more products (e.g. liabilities) without using them
+// yet: Plaid bills a product only once its data is first requested.
+func (p *Plaid) LinkToken(ctx context.Context, userID, lang, accessToken string, consent []string) (string, error) {
 	if lang != "fr" {
 		lang = "en"
 	}
@@ -92,6 +94,9 @@ func (p *Plaid) LinkToken(ctx context.Context, userID, lang, accessToken string)
 	} else {
 		body["products"] = []string{"transactions"}
 		body["transactions"] = map[string]int{"days_requested": 180}
+	}
+	if len(consent) > 0 {
+		body["additional_consented_products"] = consent
 	}
 	var out struct {
 		LinkToken string `json:"link_token"`
@@ -196,4 +201,51 @@ func centsPtr(v *float64) *int64 {
 	}
 	c := toCents(*v)
 	return &c
+}
+
+// Liabilities: rates, minimum payments and due dates of credit cards and loans.
+type plaidCredit struct {
+	AccountID string `json:"account_id"`
+	APRs      []struct {
+		Percentage float64 `json:"apr_percentage"`
+		Type       string  `json:"apr_type"`
+	} `json:"aprs"`
+	IsOverdue          *bool    `json:"is_overdue"`
+	MinimumPayment     *float64 `json:"minimum_payment_amount"`
+	NextDue            string   `json:"next_payment_due_date"`
+	LastStatement      *float64 `json:"last_statement_balance"`
+	LastPaymentAmount  *float64 `json:"last_payment_amount"`
+	LastStatementIssue string   `json:"last_statement_issue_date"`
+}
+
+type plaidStudent struct {
+	AccountID      string   `json:"account_id"`
+	Rate           *float64 `json:"interest_rate_percentage"`
+	MinimumPayment *float64 `json:"minimum_payment_amount"`
+	NextDue        string   `json:"next_payment_due_date"`
+	IsOverdue      *bool    `json:"is_overdue"`
+}
+
+type plaidMortgage struct {
+	AccountID string `json:"account_id"`
+	Rate      struct {
+		Percentage *float64 `json:"percentage"`
+	} `json:"interest_rate"`
+	NextPayment *float64 `json:"next_monthly_payment"`
+	NextDue     string   `json:"next_payment_due_date"`
+	PastDue     *float64 `json:"past_due_amount"`
+}
+
+type plaidLiabilities struct {
+	Credit   []plaidCredit   `json:"credit"`
+	Student  []plaidStudent  `json:"student"`
+	Mortgage []plaidMortgage `json:"mortgage"`
+}
+
+func (p *Plaid) Liabilities(ctx context.Context, accessToken string) (plaidLiabilities, error) {
+	var out struct {
+		Liabilities plaidLiabilities `json:"liabilities"`
+	}
+	err := p.call(ctx, "/liabilities/get", map[string]any{"access_token": accessToken}, &out)
+	return out.Liabilities, err
 }

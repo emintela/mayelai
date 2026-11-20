@@ -21,6 +21,7 @@ import Dashboard from "@/onsave/Dashboard";
 import FinPage from "@/onsave/fin/FinPage";
 import BudgetPage from "@/onsave/fin/BudgetPage";
 import AlertsPage from "@/onsave/fin/AlertsPage";
+import DebtPage from "@/onsave/fin/DebtPage";
 import Groups from "@/onsave/Groups";
 import GroupDetail from "@/onsave/GroupDetail";
 import Pay from "@/onsave/Pay";
@@ -70,6 +71,7 @@ function App() {
           <Route path="fin" element={<FinPage />} />
           <Route path="budget" element={<BudgetPage />} />
           <Route path="alerts" element={<AlertsPage />} />
+          <Route path="debt" element={<DebtPage />} />
           <Route path="groups" element={<Groups />} />
           <Route path="groups/:id" element={<GroupDetail />} />
           <Route path="groups/:id/pay" element={<Pay />} />

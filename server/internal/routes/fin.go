@@ -9,6 +9,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/limiter"
+	"github.com/google/uuid"
 
 	"mayelai/server/internal/auth"
 	"mayelai/server/internal/fin"
@@ -26,6 +27,7 @@ import (
 //	DELETE /api/fin/budgets/:category               POST /api/fin/budgets/suggest {cut: 0|10|20, today}
 //	POST   /api/fin/budgets/plan {budgets: [{category, amount_cents}]}
 //	GET    /api/fin/tips?today=
+//	GET    /api/fin/debts?extra=&today=    POST /api/fin/debts/enable    PUT /api/fin/debts/:account {apr, min_cents}
 //	GET    /api/fin/sent-home?today=     money sent through remittance services
 func registerFin(api fiber.Router, d Deps) {
 	f := api.Group("/fin")
@@ -66,11 +68,19 @@ func registerFin(api fiber.Router, d Deps) {
 
 	f.Post("/link-token", on, plaidLimit, func(c fiber.Ctx) error {
 		var body struct {
-			ItemID string `json:"item_id"`
-			Lang   string `json:"lang"`
+			ItemID      string `json:"item_id"`
+			Lang        string `json:"lang"`
+			Liabilities bool   `json:"liabilities"`
 		}
 		if err := decodeStrict(c, &body); err != nil {
 			return finError(c, fin.ErrInvalid)
+		}
+		if body.Liabilities { // allow card and loan details for a bank already connected
+			tok, err := d.Fin.ConsentToken(c.Context(), auth.UserID(c), body.Lang, body.ItemID)
+			if err != nil {
+				return finError(c, err)
+			}
+			return c.JSON(fiber.Map{"link_token": tok})
 		}
 		if body.ItemID == "" {
 			if err := canConnect(c, d); err != nil {
@@ -193,6 +203,37 @@ func registerFin(api fiber.Router, d Deps) {
 		return c.JSON(fiber.Map{"saved": n})
 	})
 	registerFinAlerts(f, d, on)
+	// Debt planner.
+	f.Get("/debts", on, func(c fiber.Ctx) error {
+		v, err := d.Fin.Debts(c.Context(), auth.UserID(c), int64(fiber.Query[int](c, "extra", 0)), clientToday(c.Query("today")))
+		if err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(v)
+	})
+	f.Post("/debts/enable", on, plaidLimit, func(c fiber.Ctx) error {
+		if err := d.Fin.EnableDebts(c.Context(), auth.UserID(c)); err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(fiber.Map{"ok": true})
+	})
+	f.Put("/debts/:account", on, func(c fiber.Ctx) error {
+		id, err := uuid.Parse(c.Params("account"))
+		if err != nil {
+			return finError(c, fin.ErrNotFound)
+		}
+		var body struct {
+			APR      *float64 `json:"apr"`
+			MinCents *int64   `json:"min_cents"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return finError(c, fin.ErrInvalid)
+		}
+		if err := d.Fin.SetDebtDetails(c.Context(), auth.UserID(c), id, body.APR, body.MinCents); err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(fiber.Map{"ok": true})
+	})
 	f.Get("/sent-home", on, func(c fiber.Ctx) error {
 		v, err := d.Fin.SentHome(c.Context(), auth.UserID(c), clientToday(c.Query("today")))
 		if err != nil {
