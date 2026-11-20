@@ -59,6 +59,16 @@ func finAlertMessage(a fin.Alert, lang string) push.Message {
 	case "bill_due":
 		m.Title = pick(lang, "Bill coming up", "Facture à venir")
 		m.Body = pick(lang, a.Name+" (about "+amt+") is due in the next few days.", a.Name+" (environ "+amt+") arrive dans les prochains jours.")
+	case "bank_inactive":
+		m.Title = pick(lang, "Still using AI Fin?", "Vous utilisez encore AI Fin ?")
+		m.Body = pick(lang, "We'll disconnect "+a.Name+" in 15 days unless you open Mayel'AI. You can reconnect anytime.",
+			"Nous déconnecterons "+a.Name+" dans 15 jours si vous n'ouvrez pas Mayel'AI. Vous pourrez la reconnecter à tout moment.")
+		m.URL = "/onsave/fin"
+	case "bank_removed":
+		m.Title = pick(lang, "Bank disconnected", "Banque déconnectée")
+		m.Body = pick(lang, a.Name+" was disconnected after a long time without use. Reconnect it in AI Fin anytime.",
+			a.Name+" a été déconnectée après une longue période sans utilisation. Reconnectez-la dans AI Fin à tout moment.")
+		m.URL = "/onsave/fin"
 	default:
 		m.Title, m.Body = "Mayel'AI", a.Kind
 	}
@@ -88,6 +98,13 @@ func finAlertText(a fin.Alert, lang string) string {
 	return "Mayel'AI: " + m.Title + ". " + m.Body + " " + pick(lang, "Details:", "Détails :") + " https://mayelai.com/onsave/alerts"
 }
 
+// Banks of people who stopped using Mayel'AI: a notice after 60 days, and
+// the bank is disconnected 15 days later (its Plaid fee stops).
+const (
+	InactiveWarnAfter = 60 * 24 * time.Hour
+	InactiveGrace     = 15 * 24 * time.Hour
+)
+
 // StartFinSync refreshes banks in the background every interval, so alerts
 // arrive even when nobody opens the app.
 func StartFinSync(ctx context.Context, f *fin.Service, every, olderThan time.Duration) {
@@ -104,6 +121,7 @@ func StartFinSync(ctx context.Context, f *fin.Service, every, olderThan time.Dur
 			case <-t.C:
 				c, cancel := context.WithTimeout(ctx, every)
 				f.SyncAll(c, olderThan)
+				f.PruneInactive(c, InactiveWarnAfter, InactiveGrace)
 				cancel()
 			}
 		}

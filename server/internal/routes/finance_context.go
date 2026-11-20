@@ -19,6 +19,7 @@ func FinanceContext(finSvc *fin.Service, m *money.Store) func(ctx context.Contex
 		var b strings.Builder
 		fmt.Fprintf(&b, "Today is %s.\n\n", today.Format("Monday 2 January 2006"))
 
+		finSvc.Seen(ctx, user) // chatting about money is using AI Fin
 		banks, err := finSvc.Summary(ctx, user, today)
 		if err != nil {
 			return "", err

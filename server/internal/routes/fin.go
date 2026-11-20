@@ -2,6 +2,7 @@ package routes
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -27,6 +28,14 @@ import (
 //	GET    /api/fin/tips?today=
 func registerFin(api fiber.Router, d Deps) {
 	f := api.Group("/fin")
+	// Using AI Fin keeps the person's banks connected (see StartFinSync).
+	f.Use(func(c fiber.Ctx) error {
+		err := c.Next()
+		if d.Fin.Enabled() && c.Response().StatusCode() < 400 {
+			d.Fin.Seen(c.Context(), auth.UserID(c))
+		}
+		return err
+	})
 	f.Get("/", func(c fiber.Ctx) error {
 		if !d.Fin.Enabled() {
 			return c.JSON(fiber.Map{"enabled": false})
@@ -62,6 +71,11 @@ func registerFin(api fiber.Router, d Deps) {
 		if err := decodeStrict(c, &body); err != nil {
 			return finError(c, fin.ErrInvalid)
 		}
+		if body.ItemID == "" {
+			if err := canConnect(c, d); err != nil {
+				return finError(c, err)
+			}
+		}
 		tok, err := d.Fin.LinkToken(c.Context(), auth.UserID(c), body.Lang, body.ItemID)
 		if err != nil {
 			return finError(c, err)
@@ -81,6 +95,9 @@ func registerFin(api fiber.Router, d Deps) {
 			return finError(c, fin.ErrInvalid)
 		}
 		user := auth.UserID(c)
+		if err := canConnect(c, d); err != nil {
+			return finError(c, err)
+		}
 		if err := d.Fin.Connect(c.Context(), user, body.PublicToken, body.Institution.ID, body.Institution.Name); err != nil {
 			return finError(c, err)
 		}
@@ -190,8 +207,31 @@ func registerFin(api fiber.Router, d Deps) {
 	})
 }
 
+// canConnect applies the plan's bank limit.
+func canConnect(c fiber.Ctx, d Deps) error {
+	p := "free"
+	if d.Store != nil {
+		var err error
+		if p, _, err = plan(c, d); err != nil {
+			return err
+		}
+	}
+	return d.Fin.CanConnect(c.Context(), auth.UserID(c), p, d.Config.BanksFor(p))
+}
+
 func finError(c fiber.Ctx, err error) error {
 	var pe *fin.PlaidError
+	var le *fin.BankLimitError
+	if errors.As(err, &le) {
+		msg := fmt.Sprintf("You can connect up to %d banks.", le.Limit)
+		if le.Plan != "pro" {
+			msg = "The free plan includes 1 bank. Upgrade to Pro to connect more."
+			if le.Limit != 1 {
+				msg = fmt.Sprintf("The free plan includes %d banks. Upgrade to Pro to connect more.", le.Limit)
+			}
+		}
+		return c.Status(fiber.StatusPaymentRequired).JSON(fiber.Map{"error": msg, "code": "bank_limit", "upgrade": le.Plan != "pro"})
+	}
 	switch {
 	case errors.Is(err, fin.ErrNotFound):
 		return jsonError(c, fiber.StatusNotFound, "Not found.")

@@ -7,9 +7,11 @@ import {
   CalendarClock,
   ChevronLeft,
   ChevronRight,
+  Clock,
   CreditCard,
   Gauge,
   MessageSquareText,
+  Unplug,
   Users,
   Wallet,
 } from "lucide-react";
@@ -28,6 +30,8 @@ const KIND = {
   low_balance: [Wallet, "bg-os-brand-soft text-os-brand", "/onsave/fin?tab=accounts"],
   large_charge: [CreditCard, "bg-os-money-soft text-os-money", "/onsave/fin?tab=transactions"],
   bill_due: [CalendarClock, "bg-os-warn-soft text-os-warn", "/onsave/fin?tab=transactions"],
+  bank_inactive: [Clock, "bg-os-warn-soft text-os-warn", "/onsave/fin?tab=accounts"],
+  bank_removed: [Unplug, "bg-os-line-soft text-os-muted", "/onsave/fin?tab=accounts"],
 };
 const BASICS = ["emergency_fund", "rule_50_30_20", "pay_yourself_first", "likelemba"];
 

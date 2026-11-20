@@ -28,7 +28,7 @@ import { useLang, useT } from "@/lib/i18n";
 import { todayISO } from "@/lib/money";
 import { openPlaidLink } from "@/lib/plaid";
 import { cn } from "@/lib/utils";
-import { btnBrand, card, money } from "../ui";
+import { ErrorNote, btnBrand, card, money } from "../ui";
 
 // ---------- data ----------
 
@@ -42,6 +42,7 @@ export function useFin() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null); // "connect" | "sync" | null
   const [error, setError] = useState(null);
+  const [upgrade, setUpgrade] = useState(false); // the error is the free plan's bank limit
   const refreshed = useRef(false);
 
   const load = useCallback(async () => {
@@ -100,6 +101,7 @@ export function useFin() {
   const connect = useCallback(
     async (itemId) => {
       setError(null);
+      setUpgrade(false);
       setBusy("connect");
       try {
         const { link_token } = await api.finLinkToken(itemId, lang);
@@ -114,6 +116,7 @@ export function useFin() {
         }
       } catch (e) {
         setError(e?.response ? errorText(e) : e?.message || errorText(e));
+        setUpgrade(!!e?.response?.data?.upgrade);
       } finally {
         setBusy(null);
       }
@@ -133,7 +136,26 @@ export function useFin() {
     [api, load]
   );
 
-  return { ...state, loading, busy, error, connect, refresh, disconnect, reload: load };
+  return { ...state, loading, busy, error, upgrade, connect, refresh, disconnect, reload: load };
+}
+
+// AI Fin's error, with an Upgrade link when it's the free plan's bank limit.
+export function FinError({ fin }) {
+  const t = useT();
+  if (!fin.error) return null;
+  return (
+    <ErrorNote>
+      {fin.error}
+      {fin.upgrade && (
+        <>
+          {" "}
+          <Link to="/settings" className="font-semibold underline">
+            {t("upgrade")}
+          </Link>
+        </>
+      )}
+    </ErrorNote>
+  );
 }
 
 export const hasBanks = (o) => !!o?.banks?.length;

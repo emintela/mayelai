@@ -75,6 +75,9 @@ type Config struct {
 	// Collections (family events): open collections allowed per plan (0 = unlimited).
 	FreeOpenCollections int
 	ProOpenCollections  int
+	// AI Fin: banks a person can connect per plan (0 = no plan limit). Each costs a monthly Plaid fee.
+	FreeBanks int
+	ProBanks  int
 	// Likelemba groups (forming or active) allowed per plan (0 = unlimited).
 	FreeActiveGroups int
 	ProActiveGroups  int
@@ -139,6 +142,8 @@ func Load() Config {
 		ProOpenLoans:        envInt("PRO_OPEN_LOANS", 0),
 		FreeOpenCollections: envInt("FREE_OPEN_COLLECTIONS", 1),
 		ProOpenCollections:  envInt("PRO_OPEN_COLLECTIONS", 0),
+		FreeBanks:           envInt("FREE_BANKS", 1),
+		ProBanks:            envInt("PRO_BANKS", 0),
 		FreeActiveGroups:    envInt("FREE_ACTIVE_GROUPS", 1),
 		ProActiveGroups:     envInt("PRO_ACTIVE_GROUPS", 0),
 		CacheEnabled:        env("RESPONSE_CACHE", "true") == "true",
@@ -158,6 +163,14 @@ func (c Config) OpenLoansFor(plan string) int {
 		return c.ProOpenLoans
 	}
 	return c.FreeOpenLoans
+}
+
+// BanksFor returns how many banks a plan can connect (0 = no plan limit).
+func (c Config) BanksFor(plan string) int {
+	if plan == "pro" {
+		return c.ProBanks
+	}
+	return c.FreeBanks
 }
 
 // OpenCollectionsFor returns the open-collection cap for a plan (0 = unlimited).

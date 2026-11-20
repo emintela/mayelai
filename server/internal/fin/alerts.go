@@ -17,6 +17,8 @@ import (
 //	low_balance   bank cash fell under their limit
 //	large_charge  one charge at or above their limit
 //	bill_due      a recurring payment is expected in the next 3 days
+//	bank_inactive a bank will be disconnected soon (no use for a long time)
+//	bank_removed  that bank was disconnected
 type Alert struct {
 	ID          uuid.UUID `json:"id"`
 	Kind        string    `json:"kind"`
@@ -186,17 +188,34 @@ func (s *Service) checkAlerts(ctx context.Context, user string, today time.Time,
 		if a.Currency == "" {
 			a.Currency = cur
 		}
-		a.ID = uuid.New()
-		tag, err := s.pool.Exec(ctx, `INSERT INTO fin_alerts (id, user_id, kind, dedupe_key, category, name, amount_cents, currency)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (user_id, dedupe_key) DO NOTHING`,
-			a.ID, user, a.Kind, a.key, a.Category, a.Name, a.AmountCents, a.Currency)
+		if err := s.addAlert(ctx, user, a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addAlert saves an alert unless it was already made (same dedupe key), and
+// sends it on (push, text) when it's new.
+func (s *Service) addAlert(ctx context.Context, user string, a Alert) error {
+	if a.Currency == "" {
+		a.Currency = "USD"
+	}
+	a.ID = uuid.New()
+	tag, err := s.pool.Exec(ctx, `INSERT INTO fin_alerts (id, user_id, kind, dedupe_key, category, name, amount_cents, currency)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (user_id, dedupe_key) DO NOTHING`,
+		a.ID, user, a.Kind, a.key, a.Category, a.Name, a.AmountCents, a.Currency)
+	if err != nil {
+		log.Printf("[FIN] alert: %v", err)
+		return err
+	}
+	if tag.RowsAffected() == 1 && s.notifier != nil {
+		set, err := s.AlertSettings(ctx, user)
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 1 && s.notifier != nil {
-			a.CreatedAt = s.now()
-			s.notifier(user, a, set)
-		}
+		a.CreatedAt = s.now()
+		s.notifier(user, a, set)
 	}
 	return nil
 }

@@ -8,6 +8,7 @@ import { ErrorNote, Spinner, card, iconBtn, money, smallBtn } from "../ui";
 import {
   ConnectButton,
   ConnectCard,
+  FinError,
   HideButton,
   SpendCard,
   TipsCard,
@@ -393,7 +394,7 @@ export default function FinPage() {
           ))}
         </div>
       )}
-      <ErrorNote>{fin.error}</ErrorNote>
+      <FinError fin={fin} />
       {fin.loading && <Spinner />}
       {!fin.loading && !connected && fin.busy !== "sync" && <ConnectCard fin={fin} />}
       {!connected && fin.busy === "sync" && (
