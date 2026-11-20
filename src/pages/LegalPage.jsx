@@ -41,6 +41,7 @@ export function PrivacyPage() {
         <li><b>Chats:</b> the messages and files you send to the Mayele assistant, and its answers, so you can see your history.</li>
         <li><b>Money records:</b> savings groups, loans, requests and collections you create: names, amounts, dates and notes you enter. Mayel&apos;AI keeps records only; it does not hold or move money.</li>
         <li><b>Bank accounts you connect (AI Fin):</b> through Plaid, with your permission, we receive read-only account names, balances and transactions. We never see your bank password and can never move money. Disconnect a bank at any time in AI Fin and we delete its data.</li>
+        <li><b>Your mobile number (text alerts):</b> if you turn on text alerts, we keep the number you confirm and text it money alerts, at most 6 a day. Reply STOP or remove the number in Alerts &amp; Tips to stop; we never use it for marketing or share it for anyone else's use.</li>
         <li><b>Contacts you choose:</b> when you pick people from your phone, we receive only the names and phone numbers you select, never your whole address book.</li>
         <li><b>Payment handles:</b> Cash App, Venmo, PayPal or similar handles you add so people can pay you.</li>
         <li><b>Notifications:</b> if you turn on alerts, a technical address from your browser used to send them.</li>
@@ -62,6 +63,7 @@ export function PrivacyPage() {
         <li>OpenAI (AI answers) and SerpAPI (web search)</li>
         <li>Neon (database) and Fly.io (hosting), in the European Union</li>
         <li>Stripe (payments)</li>
+        <li>Twilio (text message alerts)</li>
       </ul>
       <p>These providers process data only to deliver their part of the service.</p>
 

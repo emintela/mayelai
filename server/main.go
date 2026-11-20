@@ -28,6 +28,7 @@ import (
 	"mayelai/server/internal/openai"
 	"mayelai/server/internal/push"
 	"mayelai/server/internal/routes"
+	"mayelai/server/internal/sms"
 )
 
 func main() {
@@ -96,8 +97,17 @@ func main() {
 		APNsKey:           cfg.APNsKey, APNsKeyID: cfg.APNsKeyID, APNsTeamID: cfg.APNsTeamID, APNsTopic: cfg.APNsTopic,
 	})
 
-	// New money alerts go out as push alerts; banks sync in the background.
-	finSvc.WithNotifier(routes.FinNotifier(pushSvc))
+	// Text alerts: on when Twilio keys are set.
+	var texter sms.Sender
+	if tw := sms.NewTwilio(cfg.TwilioSID, cfg.TwilioToken, cfg.TwilioFrom, cfg.TwilioService); tw != nil {
+		texter = tw
+	} else {
+		log.Println("[SMS] text alerts off (set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM or TWILIO_MESSAGING_SERVICE_SID)")
+	}
+	smsSvc := sms.New(store.Pool(), texter)
+
+	// New money alerts go out as push alerts (and texts); banks sync in the background.
+	finSvc.WithNotifier(routes.FinNotifier(pushSvc, smsSvc))
 	routes.StartFinSync(ctx, finSvc, 30*time.Minute, 4*time.Hour)
 
 	// "My Finances" chats see the person's banks, budgets and onSave.
@@ -108,7 +118,7 @@ func main() {
 		Fin:  finSvc,
 		Chat: svc, Store: store, Billing: bill, Config: cfg, PerMinute: cfg.PerMinuteLimit,
 		Money: moneyStore, MoneyAI: moneyAI,
-		Push: pushSvc,
+		Push: pushSvc, SMS: smsSvc,
 	})
 
 	if cfg.StaticDir != "" {

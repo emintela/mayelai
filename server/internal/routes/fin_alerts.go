@@ -10,6 +10,7 @@ import (
 	"mayelai/server/internal/auth"
 	"mayelai/server/internal/fin"
 	"mayelai/server/internal/push"
+	"mayelai/server/internal/sms"
 )
 
 var catEn = map[string]string{
@@ -64,11 +65,27 @@ func finAlertMessage(a fin.Alert, lang string) push.Message {
 	return m
 }
 
-// FinNotifier sends each new alert as a push alert (texts come later).
-func FinNotifier(p *push.Service) fin.Notifier {
-	return func(user string, a fin.Alert, _ fin.AlertSettings) {
+// FinNotifier sends each new alert as a push alert, and as a text when the
+// person switched texts on and confirmed their number.
+func FinNotifier(p *push.Service, texts *sms.Service) fin.Notifier {
+	return func(user string, a fin.Alert, set fin.AlertSettings) {
 		p.Notify(user, func(lang string) push.Message { return finAlertMessage(a, lang) })
+		if set.SMS && texts.Enabled() {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				if err := texts.Text(ctx, user, func(lang string) string { return finAlertText(a, lang) }); err != nil {
+					log.Printf("[SMS] alert text: %v", err)
+				}
+			}()
+		}
 	}
+}
+
+// finAlertText is the text message for one alert.
+func finAlertText(a fin.Alert, lang string) string {
+	m := finAlertMessage(a, lang)
+	return "Mayel'AI: " + m.Title + ". " + m.Body + " " + pick(lang, "Details:", "Détails :") + " https://mayelai.com/onsave/alerts"
 }
 
 // StartFinSync refreshes banks in the background every interval, so alerts
@@ -94,10 +111,7 @@ func StartFinSync(ctx context.Context, f *fin.Service, every, olderThan time.Dur
 	log.Printf("[FIN] background sync every %s", every)
 }
 
-// SMS isn't wired yet (Twilio comes later).
-const smsAvailable = false
-
-// GET  /api/fin/alerts             {alerts, unread, settings, sms_available}
+// GET  /api/fin/alerts             {alerts, unread, settings, sms_available, sms_phone}
 // POST /api/fin/alerts/read
 // PUT  /api/fin/alert-settings     AlertSettings
 func registerFinAlerts(f fiber.Router, d Deps, on fiber.Handler) {
@@ -111,7 +125,18 @@ func registerFinAlerts(f fiber.Router, d Deps, on fiber.Handler) {
 		if err != nil {
 			return finError(c, err)
 		}
-		return c.JSON(fiber.Map{"alerts": list, "unread": unread, "settings": set, "sms_available": smsAvailable})
+		var phone string
+		if d.SMS.Enabled() {
+			p, err := d.SMS.Phone(c.Context(), user)
+			if err != nil {
+				return internal(c, err)
+			}
+			phone = p.Phone
+		}
+		if phone == "" {
+			set.SMS = false // no confirmed number: nothing is texted
+		}
+		return c.JSON(fiber.Map{"alerts": list, "unread": unread, "settings": set, "sms_available": d.SMS.Enabled(), "sms_phone": phone})
 	})
 	f.Post("/alerts/read", on, func(c fiber.Ctx) error {
 		if err := d.Fin.MarkAlertsRead(c.Context(), auth.UserID(c)); err != nil {
@@ -124,7 +149,12 @@ func registerFinAlerts(f fiber.Router, d Deps, on fiber.Handler) {
 		if err := decodeStrict(c, &body); err != nil {
 			return finError(c, fin.ErrInvalid)
 		}
-		set, err := d.Fin.SaveAlertSettings(c.Context(), auth.UserID(c), body, smsAvailable)
+		// Texts can only be on with a confirmed number.
+		hasPhone, err := d.SMS.HasPhone(c.Context(), auth.UserID(c))
+		if err != nil {
+			return internal(c, err)
+		}
+		set, err := d.Fin.SaveAlertSettings(c.Context(), auth.UserID(c), body, hasPhone)
 		if err != nil {
 			return finError(c, err)
 		}

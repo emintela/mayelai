@@ -19,6 +19,7 @@ import { centsToInput } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { AlertsCard } from "../money/shared";
 import { ErrorNote, Spinner, card, iconBtn, money } from "../ui";
+import PhoneSheet from "./PhoneSheet";
 import { TipsCard, tipText, useTips } from "./shared";
 
 const KIND = {
@@ -81,7 +82,7 @@ function Switch({ on, onChange, disabled, label }) {
   );
 }
 
-function SettingRow({ title, body, on, onToggle, amount, onAmount, currency, disabled, badge }) {
+function SettingRow({ title, body, on, onToggle, amount, onAmount, currency, disabled, badge, extra }) {
   const lang = useLang();
   const [text, setText] = useState(amount != null ? centsToInput(amount) : "");
   useEffect(() => setText(amount != null ? centsToInput(amount) : ""), [amount]);
@@ -100,6 +101,7 @@ function SettingRow({ title, body, on, onToggle, amount, onAmount, currency, dis
         <span className="block text-[12.5px] leading-snug text-os-muted">
           {body}
         </span>
+        {extra}
         {amount != null && (
           <span className={cn("mt-1.5 inline-flex h-9 items-center gap-1 rounded-xl border border-os-line bg-os-bg px-3", !on && "opacity-50")}>
             <span className="text-[14px] font-semibold text-os-muted">{money(0, currency, lang).replace(/[\d.,\s\u00a0\u202f]/g, "") || currency}</span>
@@ -127,9 +129,10 @@ function Settings({ data, setData }) {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState(null);
   const timer = useRef();
+  const [sheet, setSheet] = useState(false);
   const s = data.settings;
   const save = async (next) => {
-    setData({ ...data, settings: next });
+    setData((d) => ({ ...d, settings: next }));
     setError(null);
     try {
       const out = await api.finSaveAlertSettings(next);
@@ -137,6 +140,16 @@ function Settings({ data, setData }) {
       setSaved(true);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setSaved(false), 1500);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  const removePhone = async () => {
+    if (!window.confirm(t("smsRemoveAsk"))) return;
+    setError(null);
+    try {
+      await api.smsRemove();
+      setData((d) => ({ ...d, sms_phone: "", settings: { ...d.settings, sms: false } }));
     } catch (e) {
       setError(errorText(e));
     }
@@ -172,13 +185,38 @@ function Settings({ data, setData }) {
         <SettingRow
           title={t("alSms")}
           body={t("alSmsBody")}
-          on={s.sms}
-          onToggle={(v) => save({ ...s, sms: v })}
+          on={s.sms && !!data.sms_phone}
+          onToggle={(v) => (v && !data.sms_phone ? setSheet(true) : save({ ...s, sms: v }))}
           disabled={!data.sms_available}
           badge={data.sms_available ? null : t("alSmsSoon")}
+          extra={
+            data.sms_available &&
+            data.sms_phone && (
+              <span className="mt-1.5 flex flex-wrap items-center gap-2">
+                <span className="text-[13px] font-semibold">{data.sms_phone}</span>
+                <button type="button" onClick={() => setSheet(true)} className="text-[12.5px] font-semibold text-os-brand">
+                  {t("smsChange")}
+                </button>
+                <button type="button" onClick={removePhone} className="text-[12.5px] font-semibold text-os-danger">
+                  {t("smsRemove")}
+                </button>
+              </span>
+            )
+          }
         />
       </div>
       <ErrorNote>{error}</ErrorNote>
+      {sheet && (
+        <PhoneSheet
+          current={data.sms_phone}
+          onClose={() => setSheet(false)}
+          onDone={async (phone) => {
+            setData((d) => ({ ...d, sms_phone: phone }));
+            setSheet(false);
+            await save({ ...s, sms: true });
+          }}
+        />
+      )}
     </section>
   );
 }

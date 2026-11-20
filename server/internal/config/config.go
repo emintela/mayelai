@@ -46,6 +46,8 @@ type Config struct {
 	APNsKey, APNsKeyID, APNsTeamID, APNsTopic string
 	// AI Fin (Plaid). PlaidEnv: sandbox | production. FinTokenKey: base64 32-byte key encrypting Plaid tokens.
 	PlaidClientID, PlaidSecret, PlaidEnv, FinTokenKey string
+	// Text alerts (Twilio): account SID, auth token, and a sender number (E.164) or Messaging Service SID.
+	TwilioSID, TwilioToken, TwilioFrom, TwilioService string
 	StripeSecretKey                                   string
 	StripeWebhookSecret                               string
 	StripeProPriceID                                  string // recurring Price for the Pro plan (price_...)
@@ -107,6 +109,10 @@ func Load() Config {
 		PlaidSecret:         os.Getenv("PLAID_SECRET"),
 		PlaidEnv:            env("PLAID_ENV", "sandbox"),
 		FinTokenKey:         os.Getenv("FIN_TOKEN_KEY"),
+		TwilioSID:           os.Getenv("TWILIO_ACCOUNT_SID"),
+		TwilioToken:         os.Getenv("TWILIO_AUTH_TOKEN"),
+		TwilioFrom:          os.Getenv("TWILIO_FROM"),
+		TwilioService:       os.Getenv("TWILIO_MESSAGING_SERVICE_SID"),
 		StripeSecretKey:     os.Getenv("STRIPE_SECRET_KEY"),
 		StripeWebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
 		StripeProPriceID:    os.Getenv("STRIPE_PRO_PRICE_ID"),
