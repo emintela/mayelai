@@ -6,6 +6,7 @@ import { useLang, useT } from "@/lib/i18n";
 import { centsToInput, todayISO } from "@/lib/money";
 import { openPlaidLink } from "@/lib/plaid";
 import { cn } from "@/lib/utils";
+import { ToolsNav } from "./FinNav";
 import { ErrorNote, Spinner, btnBrand, card, field, iconBtn, label, money, smallBtn } from "../ui";
 
 // Debt payoff planner: cards and loans, and how fast they're gone paying a
@@ -214,6 +215,7 @@ export default function DebtPage() {
 
   return (
     <div className="space-y-4 pt-2">
+      <ToolsNav />
       <header className="flex items-center gap-3">
         <Link to="/onsave/fin" aria-label={t("back")} className={iconBtn}>
           <ChevronLeft className="h-5 w-5" />

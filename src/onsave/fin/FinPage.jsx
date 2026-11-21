@@ -22,6 +22,7 @@ import {
   useTips,
 } from "./shared";
 import { SafeCard, SentHomeCard, useSentHome } from "./insights";
+import { FinTabs } from "./FinNav";
 import { FinHero, ToolsCard, WhereItWent } from "./MonthCard";
 
 const TABS = ["overview", "accounts", "transactions"];
@@ -376,22 +377,7 @@ export default function FinPage() {
   return (
     <div className="space-y-4 pt-2">
       <Header />
-      {connected && (
-        <div role="tablist" className="grid grid-cols-3 gap-1 rounded-full bg-os-line-soft p-1">
-          {TABS.map((k) => (
-            <button
-              key={k}
-              type="button"
-              role="tab"
-              aria-selected={tab === k}
-              onClick={() => goTab(k)}
-              className={cn("h-10 rounded-full text-[13px] font-semibold transition", tab === k ? "bg-os-btn text-white shadow-sm" : "text-os-muted")}
-            >
-              {t(`fin${k[0].toUpperCase()}${k.slice(1)}`)}
-            </button>
-          ))}
-        </div>
-      )}
+      {connected && <FinTabs active={tab} />}
       <FinError fin={fin} />
       {fin.loading && <Spinner />}
       {!fin.loading && !connected && fin.busy !== "sync" && <ConnectCard fin={fin} />}

@@ -7,6 +7,7 @@ import { todayISO } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { ErrorNote, Spinner, card, iconBtn, money, smallBtn } from "../ui";
 import { SentHomeCard, useSentHome } from "./insights";
+import { ToolsNav } from "./FinNav";
 import { TOOLS, ToolIcon } from "./MonthCard";
 import { CategoryIcon } from "./shared";
 
@@ -19,16 +20,19 @@ export function ToolHeader({ tool, title, body }) {
   const t = useT();
   const x = TOOLS.find((y) => y.to === tool);
   return (
-    <header className="flex items-start gap-3">
-      <Link to="/onsave/fin" aria-label={t("back")} className={cn(iconBtn, "shrink-0")}>
-        <ChevronLeft className="h-5 w-5" />
-      </Link>
-      {x && <ToolIcon tool={x} size={44} />}
-      <div className="min-w-0 flex-1">
-        <h1 className="os-display text-[22px] font-extrabold leading-tight">{title}</h1>
-        {body && <p className="text-[13px] text-os-muted">{body}</p>}
-      </div>
-    </header>
+    <>
+      <ToolsNav />
+      <header className="flex items-start gap-3">
+        <Link to="/onsave/fin" aria-label={t("back")} className={cn(iconBtn, "shrink-0")}>
+          <ChevronLeft className="h-5 w-5" />
+        </Link>
+        {x && <ToolIcon tool={x} size={44} />}
+        <div className="min-w-0 flex-1">
+          <h1 className="os-display text-[22px] font-extrabold leading-tight">{title}</h1>
+          {body && <p className="text-[13px] text-os-muted">{body}</p>}
+        </div>
+      </header>
+    </>
   );
 }
 

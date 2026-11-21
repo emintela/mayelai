@@ -7,6 +7,7 @@ import { useLang, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { lastSeenActivity } from "./Activity";
 import { SafeCard } from "./fin/insights";
+import { DEBT_TOOL } from "./fin/FinNav";
 import { MonthCard, TOOLS } from "./fin/MonthCard";
 import { ConnectCard, HideButton, TipsCard, accountCount, hasBanks, shown, useBudgetTotal, useFin, useHidden, useTips } from "./fin/shared";
 import { Avatar, LogoMark, card, dueItems, money, nextPayout } from "./ui";
@@ -45,8 +46,8 @@ function Tiles() {
     ["/onsave/save", Users, t("homeOnSave")],
     ["/onsave/budget", CalendarDays, t("homeBudget")],
   ].map(([to, Icon, title]) => ({ to, Icon, title, color: null }));
-  const tools = ["/onsave/invest", "/onsave/deals", "/onsave/learn", "/onsave/subscriptions"].map((to) => {
-    const x = TOOLS.find((y) => y.to === to);
+  const tools = ["/onsave/debt", "/onsave/invest", "/onsave/learn", "/onsave/subscriptions"].map((to) => {
+    const x = [DEBT_TOOL, ...TOOLS].find((y) => y.to === to);
     return { to, Icon: x.icon, title: t(x.short || x.title), color: x.color };
   });
   return (

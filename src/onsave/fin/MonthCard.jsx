@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Sprout,
   Tag,
+  TrendingDown,
   Users,
   Wallet,
 } from "lucide-react";
@@ -260,14 +261,20 @@ export function WhereItWent({ o, hidden, budgetCents = 0 }) {
 
 // ---------- tools ----------
 
+export const DEBT_TOOL = { to: "/onsave/debt", icon: TrendingDown, color: "#d64545", title: "tlDebt", body: "tlDebtBody", short: "tlDebt2" };
+
 export const TOOLS = [
   { to: "/onsave/deals", icon: Tag, color: "#7c4dff", title: "tlDeals", body: "tlDealsBody", short: "tlDeals2" },
   { to: "/onsave/subscriptions", icon: RefreshCcw, color: "#1f9d61", title: "tlSubs", body: "tlSubsBody", short: "tlSubs2" },
-  { to: "/onsave/remit", icon: Globe2, color: "#2f7de1", title: "tlRemit", body: "tlRemitBody" },
+  { to: "/onsave/remit", icon: Globe2, color: "#2f7de1", title: "tlRemit", body: "tlRemitBody", short: "tlRemit2" },
   { to: "/onsave/invest", icon: Sprout, color: "#2e9d5b", title: "tlInvest", body: "tlInvestBody", short: "tlInvest2" },
-  { to: "/onsave/save", icon: Users, color: "#e0852b", title: "tlFamily", body: "tlFamilyBody" },
+  { to: "/onsave/save", icon: Users, color: "#e0852b", title: "tlFamily", body: "tlFamilyBody", short: "tlFamily2" },
   { to: "/onsave/learn", icon: BookOpen, color: "#5a3fd4", title: "tlLearn", body: "tlLearnBody", short: "tlLearn2" },
 ];
+
+// The tools grid: debt payoff first, in place of the remittance optimizer
+// (still in the tool chips and in AI Fin Tools pages).
+const GRID = [DEBT_TOOL, ...TOOLS.filter((x) => x.to !== "/onsave/remit")];
 
 export function ToolIcon({ tool, size = 44 }) {
   const Icon = tool.icon;
@@ -292,7 +299,7 @@ export function ToolsCard() {
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2.5">
-        {TOOLS.map((x) => (
+        {GRID.map((x) => (
           <Link key={x.to} to={x.to} className={cn(card, "flex flex-col gap-2 rounded-2xl p-3 transition hover:border-os-brand/40 active:scale-[0.98]")}>
             <ToolIcon tool={x} size={40} />
             <span className="text-[13.5px] font-bold leading-snug">{t(x.title)}</span>
