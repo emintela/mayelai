@@ -21,6 +21,7 @@ import (
 	"mayelai/server/internal/openai"
 	"mayelai/server/internal/push"
 	"mayelai/server/internal/sms"
+	"mayelai/server/internal/world"
 )
 
 // Deps are the services the routes use. Billing is nil when Stripe isn't configured.
@@ -31,10 +32,11 @@ type Deps struct {
 	Config    config.Config
 	PerMinute int
 	Money     *money.Store
-	MoneyAI   money.AI      // nil = AI features unavailable
-	Push      *push.Service // nil = push alerts off (no VAPID keys)
-	Fin       *fin.Service  // nil = bank connections off (no Plaid keys)
-	SMS       *sms.Service  // nil or no sender = text alerts off (no Twilio keys)
+	MoneyAI   money.AI       // nil = AI features unavailable
+	Push      *push.Service  // nil = push alerts off (no VAPID keys)
+	Fin       *fin.Service   // nil = bank connections off (no Plaid keys)
+	SMS       *sms.Service   // nil or no sender = text alerts off (no Twilio keys)
+	World     *world.Service // nil = country data off
 }
 
 // Register mounts all /api routes (every one requires a signed-in Clerk user)
@@ -72,6 +74,7 @@ func Register(app *fiber.App, d Deps) {
 	registerPush(api, d)
 	registerFin(api, d)
 	registerSMS(api, d)
+	registerWorld(api, d)
 	api.Get("/billing", getBilling(d))
 	api.Post("/billing/checkout", startCheckout(d.Billing))
 	api.Post("/billing/portal", openPortal(d.Billing))

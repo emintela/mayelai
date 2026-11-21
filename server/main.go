@@ -29,6 +29,7 @@ import (
 	"mayelai/server/internal/push"
 	"mayelai/server/internal/routes"
 	"mayelai/server/internal/sms"
+	"mayelai/server/internal/world"
 )
 
 func main() {
@@ -120,6 +121,7 @@ func main() {
 		Chat: svc, Store: store, Billing: bill, Config: cfg, PerMinute: cfg.PerMinuteLimit,
 		Money: moneyStore, MoneyAI: moneyAI,
 		Push: pushSvc, SMS: smsSvc,
+		World: world.New(),
 	})
 
 	if cfg.StaticDir != "" {

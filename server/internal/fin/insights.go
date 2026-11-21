@@ -198,3 +198,33 @@ func (s *Service) SafeToSpend(ctx context.Context, user string, today time.Time)
 	}
 	return out, nil
 }
+
+// ---------- subscriptions ----------
+
+// Subscriptions: payments that come back every month at about the same amount.
+type Subscriptions struct {
+	Currency     string      `json:"currency"`
+	MonthlyCents int64       `json:"monthly_cents"`
+	YearlyCents  int64       `json:"yearly_cents"`
+	Items        []Recurring `json:"items"`
+}
+
+func (s *Service) Subscriptions(ctx context.Context, user string, today time.Time) (*Subscriptions, error) {
+	cur, _, err := s.mainCurrency(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.Recurring(ctx, user, cur, today)
+	if err != nil {
+		return nil, err
+	}
+	out := &Subscriptions{Currency: cur, Items: rec}
+	if out.Items == nil {
+		out.Items = []Recurring{}
+	}
+	for _, r := range rec {
+		out.MonthlyCents += r.MonthlyCents
+	}
+	out.YearlyCents = out.MonthlyCents * 12
+	return out, nil
+}

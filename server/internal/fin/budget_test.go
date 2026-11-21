@@ -156,6 +156,13 @@ func TestRecurring(t *testing.T) {
 	if !hasTip(tips.Tips, "subscriptions") {
 		t.Fatalf("no subscriptions tip: %v", tips.Tips)
 	}
+	sub, err := s.Subscriptions(ctx, "alice", today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sub.Items) != 2 || sub.MonthlyCents != 2998 || sub.YearlyCents != 2998*12 || sub.Currency != "USD" {
+		t.Fatalf("subscriptions: %+v", sub)
+	}
 }
 
 func hasTip(tips []Tip, kind string) bool {

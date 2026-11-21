@@ -10,11 +10,9 @@ import {
   ConnectCard,
   FinError,
   HideButton,
-  SpendCard,
   TipsCard,
   TxnRow,
   accountCount,
-  catColor,
   hasBanks,
   lastSynced,
   shown,
@@ -24,6 +22,7 @@ import {
   useTips,
 } from "./shared";
 import { SafeCard, SentHomeCard, useSentHome } from "./insights";
+import { FinHero, ToolsCard, WhereItWent } from "./MonthCard";
 
 const TABS = ["overview", "accounts", "transactions"];
 const TYPE_ICON = { depository: Wallet, credit: CreditCard, loan: Landmark, investment: LineChart, other: Wallet };
@@ -127,21 +126,71 @@ function Overview({ fin, hidden, toggle, goTab }) {
   const lang = useLang();
   const o = fin.overview;
   const accounts = o.banks.flatMap((b) => b.accounts);
-  const cats = o.month.by_category.slice(0, 6);
   const budget = useBudgetTotal();
   const tips = useTips(o);
   const sentHome = useSentHome();
-  const total = Math.max(o.month.spent_cents, 1);
   return (
     <>
-      <StatusRow fin={fin} />
       <Relink fin={fin} />
+      <FinHero o={o} hidden={hidden} budgetCents={budget} />
+      <WhereItWent o={o} hidden={hidden} budgetCents={budget} />
+      <ToolsCard />
+
+      <Link to="/onsave/budget" className={cn(card, "flex items-center gap-3 px-4 py-3 transition hover:border-os-brand/40")}>
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-os-brand-soft text-os-brand">
+          <PieChart className="h-5 w-5" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold">{t("budTitle")}</span>
+          <span className="block truncate text-[13px] text-os-muted">{budget ? t("budMonthly", { amount: shown(hidden, money(budget, o.currency, lang)) }) : t("tip_make_budget")}</span>
+        </span>
+        <ChevronRight className="h-5 w-5 text-os-muted" aria-hidden="true" />
+      </Link>
+      {o.owed_cents > 0 && (
+        <Link to="/onsave/debt" className={cn(card, "flex items-center gap-3 px-4 py-3 transition hover:border-os-brand/40")}>
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-os-brand-soft text-os-brand">
+            <TrendingDown className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold">{t("debTitle")}</span>
+            <span className="block truncate text-[13px] text-os-muted">{t("debLink", { amount: shown(hidden, money(o.owed_cents, o.currency, lang)) })}</span>
+          </span>
+          <ChevronRight className="h-5 w-5 text-os-muted" aria-hidden="true" />
+        </Link>
+      )}
+      <SafeCard o={o} hidden={hidden} />
+      <TipsCard data={tips} hidden={hidden} />
+      <SentHomeCard data={sentHome} hidden={hidden} />
+
+      <section className={cn(card, "p-4")}>
+        <div className="flex items-baseline justify-between">
+          <p className="text-[14px] font-bold">{t("finRecent")}</p>
+          <button type="button" onClick={() => goTab("transactions")} className="text-[13px] font-semibold text-os-brand">
+            {t("finSeeAll")}
+          </button>
+        </div>
+        {o.recent.length ? (
+          <ul className="divide-y divide-os-line">
+            {o.recent.map((x) => (
+              <TxnRow key={x.id} x={x} hidden={hidden} />
+            ))}
+          </ul>
+        ) : (
+          <p className="py-3 text-[13px] text-os-muted">{t("finNoTxns")}</p>
+        )}
+      </section>
+
+      <Link to="/onsave/ask?fin=1" className="flex items-center justify-center gap-2 rounded-full bg-os-deep py-3 text-[15px] font-semibold text-white">
+        <Sparkles className="h-4 w-4 text-os-mint" /> {t("finAskMayele")}
+      </Link>
+
+      {/* Balances and the bank connection, at the bottom. */}
       <section className={cn(card, "p-4")}>
         <div className="flex items-center justify-between">
           <p className="text-[14px] font-bold">{t("finTotal")}</p>
           <HideButton hidden={hidden} onToggle={toggle} />
         </div>
-        <p className="os-display text-[32px] font-extrabold leading-tight">{shown(hidden, money(o.net_cents, o.currency, lang))}</p>
+        <p className="os-display text-[28px] font-extrabold leading-tight">{shown(hidden, money(o.net_cents, o.currency, lang))}</p>
         <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
           <span className="rounded-2xl bg-os-money-soft px-3 py-2">
             <span className="block text-os-muted">{t("finCash")}</span>
@@ -165,74 +214,7 @@ function Overview({ fin, hidden, toggle, goTab }) {
         )}
         <ConnectButton fin={fin} label={t("finAddAccount")} className="mt-3 min-h-11 w-full border border-os-brand/20 bg-os-brand-soft text-os-brand-ink hover:bg-os-brand-soft" />
       </section>
-
-      <SafeCard o={o} hidden={hidden} />
-      <SpendCard o={o} hidden={hidden} budgetCents={budget} />
-      <Link to="/onsave/budget" className={cn(card, "flex items-center gap-3 px-4 py-3 transition hover:border-os-brand/40")}>
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-os-brand-soft text-os-brand">
-          <PieChart className="h-5 w-5" aria-hidden="true" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[15px] font-semibold">{t("budTitle")}</span>
-          <span className="block truncate text-[13px] text-os-muted">{budget ? t("budMonthly", { amount: shown(hidden, money(budget, o.currency, lang)) }) : t("tip_make_budget")}</span>
-        </span>
-        <ChevronRight className="h-5 w-5 text-os-muted" aria-hidden="true" />
-      </Link>
-      {o.owed_cents > 0 && (
-        <Link to="/onsave/debt" className={cn(card, "flex items-center gap-3 px-4 py-3 transition hover:border-os-brand/40")}>
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-os-brand-soft text-os-brand">
-            <TrendingDown className="h-5 w-5" aria-hidden="true" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-semibold">{t("debTitle")}</span>
-            <span className="block truncate text-[13px] text-os-muted">{t("debLink", { amount: shown(hidden, money(o.owed_cents, o.currency, lang)) })}</span>
-          </span>
-          <ChevronRight className="h-5 w-5 text-os-muted" aria-hidden="true" />
-        </Link>
-      )}
-      <TipsCard data={tips} hidden={hidden} />
-      <SentHomeCard data={sentHome} hidden={hidden} />
-
-      {cats.length > 0 && (
-        <section className={cn(card, "space-y-3 p-4")}>
-          <p className="text-[14px] font-bold">{t("finByCategory")}</p>
-          {cats.map((c) => (
-            <Link key={c.category} to={`/onsave/fin?tab=transactions&category=${c.category}`} className="block">
-              <span className="flex items-baseline justify-between gap-2 text-[13px]">
-                <span className="font-semibold">{t(`finCat_${c.category}`)}</span>
-                <span className="text-os-muted">
-                  {shown(hidden, money(c.cents, o.currency, lang))} · {Math.round((c.cents / total) * 100)}%
-                </span>
-              </span>
-              <span className="mt-1 block h-2 overflow-hidden rounded-full bg-os-line-soft">
-                <span className="block h-full rounded-full" style={{ width: `${(c.cents / total) * 100}%`, background: catColor(c.category) }} />
-              </span>
-            </Link>
-          ))}
-        </section>
-      )}
-
-      <section className={cn(card, "p-4")}>
-        <div className="flex items-baseline justify-between">
-          <p className="text-[14px] font-bold">{t("finRecent")}</p>
-          <button type="button" onClick={() => goTab("transactions")} className="text-[13px] font-semibold text-os-brand">
-            {t("finSeeAll")}
-          </button>
-        </div>
-        {o.recent.length ? (
-          <ul className="divide-y divide-os-line">
-            {o.recent.map((x) => (
-              <TxnRow key={x.id} x={x} hidden={hidden} />
-            ))}
-          </ul>
-        ) : (
-          <p className="py-3 text-[13px] text-os-muted">{t("finNoTxns")}</p>
-        )}
-      </section>
-
-      <Link to="/onsave/ask?fin=1" className="flex items-center justify-center gap-2 rounded-full bg-os-deep py-3 text-[15px] font-semibold text-white">
-        <Sparkles className="h-4 w-4 text-os-mint" /> {t("finAskMayele")}
-      </Link>
+      <StatusRow fin={fin} />
     </>
   );
 }
@@ -413,6 +395,7 @@ export default function FinPage() {
       <FinError fin={fin} />
       {fin.loading && <Spinner />}
       {!fin.loading && !connected && fin.busy !== "sync" && <ConnectCard fin={fin} />}
+      {!fin.loading && !connected && <ToolsCard />}
       {!connected && fin.busy === "sync" && (
         <p className="flex items-center justify-center gap-2 py-6 text-sm text-os-muted">
           <Loader2 className="h-4 w-4 animate-spin" /> {t("finSyncing")}

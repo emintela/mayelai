@@ -7,10 +7,11 @@ import { useLang, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { lastSeenActivity } from "./Activity";
 import { SafeCard } from "./fin/insights";
-import { ConnectCard, HideButton, SpendCard, TipsCard, accountCount, hasBanks, shown, useBudgetTotal, useFin, useHidden, useTips } from "./fin/shared";
+import { MonthCard, TOOLS } from "./fin/MonthCard";
+import { ConnectCard, HideButton, TipsCard, accountCount, hasBanks, shown, useBudgetTotal, useFin, useHidden, useTips } from "./fin/shared";
 import { Avatar, LogoMark, card, dueItems, money, nextPayout } from "./ui";
 
-// Home: the Mayel'AI dashboard. Chat, AI Fin, onSave and (soon) Budget.
+// Home: the Mayel'AI dashboard. The month's spending first, then chat, AI Fin tools and onSave.
 
 function ChatCard() {
   const t = useT();
@@ -38,33 +39,28 @@ function ChatCard() {
 
 function Tiles() {
   const t = useT();
-  const tiles = [
+  const main = [
     ["/onsave/ask", MessageCircle, t("homeAiChat")],
     ["/onsave/fin", BarChart3, t("homeAiFin")],
     ["/onsave/save", Users, t("homeOnSave")],
     ["/onsave/budget", CalendarDays, t("homeBudget")],
-  ];
+  ].map(([to, Icon, title]) => ({ to, Icon, title, color: null }));
+  const tools = ["/onsave/invest", "/onsave/deals", "/onsave/learn", "/onsave/subscriptions"].map((to) => {
+    const x = TOOLS.find((y) => y.to === to);
+    return { to, Icon: x.icon, title: t(x.short || x.title), color: x.color };
+  });
   return (
     <div className="grid grid-cols-4 gap-2.5">
-      {tiles.map(([to, Icon, title]) => {
-        const inner = (
-          <>
-            <Icon className="h-7 w-7 text-os-brand" strokeWidth={1.8} aria-hidden="true" />
-            <span className="text-[12px] font-semibold">{title}</span>
-            {!to && <span className="absolute right-1.5 top-1.5 rounded-full bg-os-line-soft px-1.5 text-[9px] font-bold uppercase text-os-muted">{t("homeSoon")}</span>}
-          </>
-        );
-        const cls = cn(card, "relative flex aspect-square flex-col items-center justify-center gap-1.5 rounded-2xl text-center transition");
-        return to ? (
-          <Link key={title} to={to} className={cn(cls, "hover:border-os-brand/40 active:scale-[0.97]")}>
-            {inner}
-          </Link>
-        ) : (
-          <div key={title} aria-disabled="true" className={cn(cls, "opacity-60")}>
-            {inner}
-          </div>
-        );
-      })}
+      {[...main, ...tools].map(({ to, Icon, title, color }) => (
+        <Link
+          key={to}
+          to={to}
+          className={cn(card, "flex aspect-square flex-col items-center justify-center gap-1.5 rounded-2xl px-1 text-center transition hover:border-os-brand/40 active:scale-[0.97]")}
+        >
+          <Icon className={cn("h-7 w-7", !color && "text-os-brand")} style={color ? { color } : undefined} strokeWidth={1.8} aria-hidden="true" />
+          <span className="text-[11.5px] font-semibold leading-tight">{title}</span>
+        </Link>
+      ))}
     </div>
   );
 }
@@ -171,14 +167,12 @@ export default function Dashboard() {
 
       {hasBanks(o) ? (
         <>
+          <MonthCard o={o} hidden={hidden} budgetCents={budget} />
+          <TipsCard data={tips} hidden={hidden} limit={1} />
           <NetWorth o={o} hidden={hidden} toggle={toggle} />
           <Link to="/onsave/fin" className="block">
             <SafeCard o={o} hidden={hidden} />
           </Link>
-          <Link to="/onsave/fin" className="block">
-            <SpendCard o={o} hidden={hidden} budgetCents={budget} />
-          </Link>
-          <TipsCard data={tips} hidden={hidden} limit={1} />
         </>
       ) : (
         !fin.loading && fin.enabled && <ConnectCard fin={fin} compact />

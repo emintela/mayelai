@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { onsaveEn, onsaveFr } from "@/onsave/strings";
 import { moneyEn, moneyFr } from "@/onsave/moneyStrings";
 import { finEn, finFr } from "@/onsave/fin/finStrings";
+import { toolsEn, toolsFr } from "@/onsave/fin/toolsStrings";
 
 // Tiny i18n for the Money module: English and French (Lingala coming soon).
 // The choice is remembered per browser.
@@ -532,8 +533,8 @@ const dict = {
   },
 };
 
-Object.assign(dict.en, onsaveEn, moneyEn, finEn);
-Object.assign(dict.fr, onsaveFr, moneyFr, finFr);
+Object.assign(dict.en, onsaveEn, moneyEn, finEn, toolsEn);
+Object.assign(dict.fr, onsaveFr, moneyFr, finFr, toolsFr);
 
 export function useT() {
   const lang = useLang();

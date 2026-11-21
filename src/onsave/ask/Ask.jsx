@@ -24,6 +24,7 @@ function useFinanceMode() {
   const [params] = useSearchParams();
   const [on, setOn] = useState(() => {
     if (params.get("fin") === "1") return true;
+    if (params.get("fin") === "0") return false;
     try {
       return localStorage.getItem(FIN_KEY) === "1";
     } catch {
@@ -165,6 +166,18 @@ function AskScreen() {
   const lastAsk = [...messages].reverse().find((m) => m.role === "user");
   const offerFinance =
     !finance && !pending && last?.role === "assistant" && !last.error && lastAsk?.metadata?.mode !== "finance" && MONEY_RE.test(lastAsk?.content || "");
+  // A tool page can open the chat with a question ready: ?q=… sends it once.
+  const [params, setParams] = useSearchParams();
+  const asked = useRef(false);
+  useEffect(() => {
+    const q = params.get("q");
+    if (!q || conversationId || asked.current) return;
+    asked.current = true;
+    const next = new URLSearchParams(params);
+    next.delete("q");
+    setParams(next, { replace: true });
+    send(q.slice(0, 2000), "chat");
+  }, []);
   // Reopening a My Finances conversation switches My Finances back on (once per conversation).
   const synced = useRef(null);
   useEffect(() => {
