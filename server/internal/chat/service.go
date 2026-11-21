@@ -198,14 +198,22 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text, mode s
 		meta["cached"] = true
 		usage.CacheHits = 1
 	} else {
-		res, err := s.oa.Chat(ctx, openai.ChatRequest{
+		req := openai.ChatRequest{
 			Model:               model,
 			Messages:            s.buildPrompt(conv, st.History, text, files, finance),
 			MaxCompletionTokens: maxTokens,
 			ReasoningEffort:     effort,
 			PromptCacheKey:      "mayelai-chat",
 			WebSearchOptions:    searchOptions(mode),
-		})
+		}
+		res, err := s.oa.Chat(ctx, req)
+		if err == nil && strings.TrimSpace(res.Content) == "" && res.FinishReason == "length" {
+			// Out of room before writing anything (reasoning models return
+			// nothing when cut off): try once more with twice the room.
+			log.Printf("chat: empty reply at %d tokens, retrying", maxTokens)
+			req.MaxCompletionTokens = maxTokens * 2
+			res, err = s.oa.Chat(ctx, req)
+		}
 		if err != nil {
 			return nil, err
 		}

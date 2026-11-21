@@ -131,7 +131,9 @@ func Load() Config {
 		StripeWebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
 		StripeProPriceID:    os.Getenv("STRIPE_PRO_PRICE_ID"),
 
-		MaxOutputTokens:     envInt("MAX_OUTPUT_TOKENS", 1200),
+		// gpt-5 models count hidden reasoning in this budget and return an
+		// empty reply when they run out, so leave room for long answers.
+		MaxOutputTokens:     envInt("MAX_OUTPUT_TOKENS", 4000),
 		MaxInputChars:       envInt("MAX_INPUT_CHARS", 4000),
 		MaxAttachments:      envInt("MAX_ATTACHMENTS", 5),
 		MaxAttachmentBytes:  envInt("MAX_ATTACHMENT_MB", 8) << 20,
