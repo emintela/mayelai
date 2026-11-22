@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Brain, History, Loader2, MessageSquare, Search, SquarePen, Sparkles, Trash2, Wallet, X } from "lucide-react";
+import { Brain, History, Landmark, Loader2, MessageSquare, Search, SquarePen, Sparkles, Trash2, Wallet, X } from "lucide-react";
 import ChatComposer from "@/components/chat-composer";
 import { MessageActions, MessageAttachments } from "@/components/chat-messages";
 import { ConversationsProvider, useConversations } from "@/context/ConversationsContext";
@@ -8,7 +8,8 @@ import { useT } from "@/lib/i18n";
 import { splitPlan } from "@/lib/plan";
 import { useChat } from "@/lib/useChat";
 import { cn } from "@/lib/utils";
-import { LogoMark, iconBtn } from "../ui";
+import { ConnectButton, FinError, hasBanks, useFin } from "../fin/shared";
+import { LogoMark, card, iconBtn } from "../ui";
 import { PlanCard } from "./PlanCard";
 
 // Mayele: the Mayel'AI assistant inside onSave. Same conversations as the web chat.
@@ -20,6 +21,28 @@ const FIN_KEY = "mayelai.chatFinance";
 const MONEY_RE = /\b(save|saving|budget|spend|spent|money|bank|bills?|subscriptions?|income|salary|debts?|loans?|expenses?|afford)|épargn|économ|dépens|argent|banque|factur|abonnement|revenu|dette|prêt/i;
 
 // "General" or "My Finances": remembered on this device; ?fin=1 opens My Finances.
+// Under a money answer, for someone with no bank connected: connect one for
+// answers about their real money.
+function ConnectBankCard({ fin, onClose }) {
+  const t = useT();
+  return (
+    <section className={cn(card, "relative w-full max-w-[88%] self-start p-4")}>
+      <button type="button" onClick={onClose} aria-label={t("chatConnectLater")} className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full text-os-muted hover:bg-os-line-soft">
+        <X className="h-4 w-4" />
+      </button>
+      <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-os-brand-soft text-os-brand">
+        <Landmark className="h-5 w-5" aria-hidden="true" />
+      </span>
+      <p className="mt-2 pr-8 text-[15px] font-bold">{t("chatConnectTitle")}</p>
+      <p className="mt-1 text-[13px] leading-relaxed text-os-muted">{t("chatConnectBody")}</p>
+      <ConnectButton fin={fin} className="mt-3 w-full" />
+      <div className="mt-2">
+        <FinError fin={fin} />
+      </div>
+    </section>
+  );
+}
+
 function useFinanceMode() {
   const [params] = useSearchParams();
   const [on, setOn] = useState(() => {
@@ -164,8 +187,15 @@ function AskScreen() {
   const ideas = finance ? FIN_SUGGESTIONS : SUGGESTIONS;
   const last = messages[messages.length - 1];
   const lastAsk = [...messages].reverse().find((m) => m.role === "user");
+  const fin = useFin({ autoRefresh: false });
+  const [connectClosed, setConnectClosed] = useState(false);
+  const noBank = fin.enabled === true && !fin.loading && !hasBanks(fin.overview);
+  const answered = !pending && last?.role === "assistant" && !last.error;
+  const moneyAsk = lastAsk?.metadata?.mode === "finance" || MONEY_RE.test(lastAsk?.content || "");
+  // No bank yet: after a money answer (or any answer in My Finances), offer to connect one.
+  const offerConnect = noBank && !connectClosed && answered && (finance || moneyAsk);
   const offerFinance =
-    !finance && !pending && last?.role === "assistant" && !last.error && lastAsk?.metadata?.mode !== "finance" && MONEY_RE.test(lastAsk?.content || "");
+    !offerConnect && !finance && answered && lastAsk?.metadata?.mode !== "finance" && MONEY_RE.test(lastAsk?.content || "");
   // A tool page can open the chat with a question ready: ?q=… sends it once.
   const [params, setParams] = useSearchParams();
   const asked = useRef(false);
@@ -306,6 +336,7 @@ function AskScreen() {
             </div>
             );
           })}
+          {offerConnect && <ConnectBankCard fin={fin} onClose={() => setConnectClosed(true)} />}
           {pending && <Thinking mode={pending} />}
         </div>
       </div>

@@ -35,7 +35,8 @@ import { ErrorNote, btnBrand, card, money } from "../ui";
 const STALE_MS = 60 * 60 * 1000; // refresh from the bank when older than an hour
 
 // Loads AI Fin; refreshes from the bank in the background when it's old.
-export function useFin() {
+// autoRefresh: false only reads what's saved (no bank sync), e.g. in the chat.
+export function useFin({ autoRefresh = true } = {}) {
   const api = useApi();
   const lang = useLang();
   const [state, setState] = useState({ enabled: null, overview: null });
@@ -78,12 +79,12 @@ export function useFin() {
       const old = banks.some((b) => !b.synced_at || Date.now() - new Date(b.synced_at).getTime() > STALE_MS);
       // Connected but no transactions yet: Plaid may still be loading them.
       const waiting = banks.length > 0 && !o.recent.length;
-      if (d?.enabled && (old || waiting) && !refreshed.current) {
+      if (autoRefresh && d?.enabled && (old || waiting) && !refreshed.current) {
         refreshed.current = true;
         refresh();
       }
     });
-  }, [load, refresh]);
+  }, [load, refresh, autoRefresh]);
 
   // While transactions are on their way, look again every few seconds (about 3 minutes).
   const waiting = !!state.overview?.banks?.length && !state.overview.recent.length;
