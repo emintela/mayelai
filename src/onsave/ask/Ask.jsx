@@ -10,12 +10,12 @@ import { useChat } from "@/lib/useChat";
 import { cn } from "@/lib/utils";
 import { ConnectButton, FinError, hasBanks, useFin } from "../fin/shared";
 import { LogoMark, card, iconBtn } from "../ui";
+import FinTopics from "./FinTopics";
 import { PlanCard } from "./PlanCard";
 
 // Mayele: the Mayel'AI assistant inside onSave. Same conversations as the web chat.
 
 const SUGGESTIONS = ["osaIdea1", "osaIdea2", "osaIdea3", "osaIdea4"];
-const FIN_SUGGESTIONS = ["chatFinIdea1", "chatFinIdea2", "chatFinIdea3", "chatFinIdea4"];
 const FIN_KEY = "mayelai.chatFinance";
 // A money question asked in "General": offer to answer it with their finances.
 const MONEY_RE = /\b(save|saving|budget|spend|spent|money|bank|bills?|subscriptions?|income|salary|debts?|loans?|expenses?|afford)|épargn|économ|dépens|argent|banque|factur|abonnement|revenu|dette|prêt/i;
@@ -184,7 +184,6 @@ function AskScreen() {
     useChat(conversationId, "/onsave/ask");
   // In My Finances, a normal message goes with the person's money data.
   const send = (text, m = "chat", attachments) => rawSend(text, finance && m === "chat" ? "finance" : m, attachments);
-  const ideas = finance ? FIN_SUGGESTIONS : SUGGESTIONS;
   const last = messages[messages.length - 1];
   const lastAsk = [...messages].reverse().find((m) => m.role === "user");
   const fin = useFin({ autoRefresh: false });
@@ -274,18 +273,24 @@ function AskScreen() {
               </span>
               <h1 className="os-display mt-4 text-[26px] font-extrabold">{t(finance ? "chatFinHello" : "osaHello")}</h1>
               <p className="mt-1 max-w-xs text-[14px] text-os-muted">{t(finance ? "chatFinIntro" : "osaIntro")}</p>
+              {finance ? (
+                <div className="mt-6 w-full text-left">
+                  <FinTopics onAsk={(q) => send(q, "chat")} />
+                </div>
+              ) : (
               <div className="mt-6 grid w-full gap-2">
-                {ideas.map((k) => (
+                {SUGGESTIONS.map((k) => (
                   <button
                     key={k}
                     type="button"
                     onClick={() => send(t(k), "chat")}
                     className="flex items-center gap-3 rounded-2xl border border-os-line bg-os-card px-4 py-3 text-left text-[14px] font-medium transition hover:border-os-brand/40"
                   >
-                    {finance ? <Wallet className="h-4 w-4 shrink-0 text-os-brand" /> : <Sparkles className="h-4 w-4 shrink-0 text-os-brand" />} {t(k)}
+                    <Sparkles className="h-4 w-4 shrink-0 text-os-brand" /> {t(k)}
                   </button>
                 ))}
               </div>
+              )}
             </div>
           )}
           {loadingChat && (

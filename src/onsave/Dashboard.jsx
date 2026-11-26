@@ -46,7 +46,7 @@ function Tiles() {
     ["/onsave/save", Users, t("homeOnSave")],
     ["/onsave/budget", CalendarDays, t("homeBudget")],
   ].map(([to, Icon, title]) => ({ to, Icon, title, color: null }));
-  const tools = ["/onsave/debt", "/onsave/invest", "/onsave/learn", "/onsave/subscriptions"].map((to) => {
+  const tools = ["/onsave/debt", "/onsave/income", "/onsave/invest", "/onsave/learn"].map((to) => {
     const x = [DEBT_TOOL, ...TOOLS].find((y) => y.to === to);
     return { to, Icon: x.icon, title: t(x.short || x.title), color: x.color };
   });

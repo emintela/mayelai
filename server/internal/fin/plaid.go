@@ -93,7 +93,7 @@ func (p *Plaid) LinkToken(ctx context.Context, userID, lang, accessToken string,
 		body["access_token"] = accessToken
 	} else {
 		body["products"] = []string{"transactions"}
-		body["transactions"] = map[string]int{"days_requested": 180}
+		body["transactions"] = map[string]int{"days_requested": 730}
 	}
 	if len(consent) > 0 {
 		body["additional_consented_products"] = consent
