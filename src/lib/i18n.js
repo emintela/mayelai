@@ -3,6 +3,8 @@ import { onsaveEn, onsaveFr } from "@/onsave/strings";
 import { moneyEn, moneyFr } from "@/onsave/moneyStrings";
 import { finEn, finFr } from "@/onsave/fin/finStrings";
 import { toolsEn, toolsFr } from "@/onsave/fin/toolsStrings";
+import { incomeEn, incomeFr } from "@/onsave/fin/incomeStrings";
+import { guardEn, guardFr } from "@/onsave/fin/guardStrings";
 
 // Tiny i18n for the Money module: English and French (Lingala coming soon).
 // The choice is remembered per browser.
@@ -533,8 +535,8 @@ const dict = {
   },
 };
 
-Object.assign(dict.en, onsaveEn, moneyEn, finEn, toolsEn);
-Object.assign(dict.fr, onsaveFr, moneyFr, finFr, toolsFr);
+Object.assign(dict.en, onsaveEn, moneyEn, finEn, toolsEn, incomeEn, guardEn);
+Object.assign(dict.fr, onsaveFr, moneyFr, finFr, toolsFr, incomeFr, guardFr);
 
 export function useT() {
   const lang = useLang();

@@ -1,13 +1,18 @@
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  BadgeDollarSign,
+  CreditCard,
   BookOpen,
   CalendarDays,
   ChevronRight,
   Globe2,
+  Loader2,
   RefreshCcw,
+  ShieldAlert,
   ShieldCheck,
   Sprout,
   Tag,
@@ -15,24 +20,18 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
+import { useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
+import { todayISO } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { card, money } from "../ui";
 import { CategoryIcon, catColor, shown } from "./shared";
 
 // ---------- month ----------
 
-const rangeText = (lang) => {
-  const now = new Date();
-  const first = new Date(now.getFullYear(), now.getMonth(), 1);
-  const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  const f = (d) => d.toLocaleDateString(lang, { month: "short", day: "numeric" });
-  return `${f(first)} – ${f(last)}`;
-};
-
 // The 5 biggest categories, the rest as "Other".
-function slices(o) {
-  const list = o.month.by_category.filter((c) => c.cents > 0);
+function slices(cats) {
+  const list = cats.filter((c) => c.cents > 0);
   const top = list.slice(0, 5);
   const rest = list.slice(5).reduce((n, c) => n + c.cents, 0);
   if (rest > 0) top.push({ category: "OTHER", cents: rest, other: true });
@@ -64,7 +63,7 @@ export function Donut({ parts, total, size = 148, stroke = 20, children }) {
               cy={size / 2}
               r={r}
               fill="none"
-              stroke={p.other ? "#b9b3cc" : catColor(p.category)}
+              stroke={p.color || (p.other ? "#b9b3cc" : catColor(p.category))}
               strokeWidth={stroke}
               strokeDasharray={`${Math.max(l - gap, 0.01)} ${len}`}
               strokeDashoffset={-at}
@@ -79,17 +78,16 @@ export function Donut({ parts, total, size = 148, stroke = 20, children }) {
   );
 }
 
-// Where the month's money went: a ring and the top categories.
-function Breakdown({ o, hidden }) {
+// Where the money went: a ring and the top categories.
+function Breakdown({ cats, total, currency, hidden }) {
   const t = useT();
   const lang = useLang();
-  const parts = slices(o);
-  const total = o.month.spent_cents;
+  const parts = slices(cats);
   if (!parts.length) return <p className="py-4 text-center text-[13px] text-os-muted">{t("mcNone")}</p>;
   return (
     <div className="flex flex-col items-center gap-4 min-[400px]:flex-row min-[400px]:items-center">
       <Donut parts={parts} total={total} size={140} stroke={18}>
-        <span className="os-display text-[17px] font-extrabold leading-tight">{shown(hidden, money(total, o.currency, lang))}</span>
+        <span className="os-display text-[17px] font-extrabold leading-tight">{shown(hidden, money(total, currency, lang))}</span>
         <span className="text-[11.5px] text-os-muted">{t("mcSpending")}</span>
       </Donut>
       <ul className="w-full min-w-0 flex-1 divide-y divide-os-line">
@@ -98,7 +96,7 @@ function Breakdown({ o, hidden }) {
             <>
               <CategoryIcon category={p.other ? "OTHER" : p.category} size={30} />
               <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold">{p.other ? t("mcOther") : t(`finCat_${p.category}`)}</span>
-              <span className="os-display shrink-0 text-[13.5px] font-bold">{shown(hidden, money(p.cents, o.currency, lang))}</span>
+              <span className="os-display shrink-0 text-[13.5px] font-bold">{shown(hidden, money(p.cents, currency, lang))}</span>
               <span className="w-9 shrink-0 text-right text-[12px] text-os-muted">{Math.round((p.cents / Math.max(total, 1)) * 100)}%</span>
             </>
           );
@@ -133,36 +131,132 @@ function CardLinks({ budget }) {
   );
 }
 
-// Home: the month's spending, the budget and where it went.
-export function MonthCard({ o, hidden, budgetCents = 0, className }) {
+const day = (iso) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d);
+};
+const shortDate = (iso, lang) => day(iso).toLocaleDateString(lang, { month: "short", day: "numeric" });
+// Calendar months the total covers (from the bank history's start when later).
+const monthsCovered = (p) => {
+  const s = day(p.data_from || p.start);
+  const e = day(p.end);
+  return Math.max(1, (e.getFullYear() - s.getFullYear()) * 12 + e.getMonth() - s.getMonth() + 1);
+};
+
+// One period: the total, the budget (month only) or the monthly average, and where it went.
+function PeriodSlide({ p, currency, hidden, budgetCents }) {
   const t = useT();
   const lang = useLang();
-  const spent = o.month.spent_cents;
-  const chip = budgetChip(spent, budgetCents);
-  const width = budgetCents > 0 ? Math.min(100, (spent / budgetCents) * 100) : 0;
+  if (!p) {
+    return (
+      <p className="flex h-40 items-center justify-center gap-2 text-[13px] text-os-muted">
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+      </p>
+    );
+  }
+  const spent = p.spent_cents;
+  const month = p.key === "month";
+  const chip = month ? budgetChip(spent, budgetCents) : null;
+  const width = month && budgetCents > 0 ? Math.min(100, (spent / budgetCents) * 100) : 0;
+  const year = day(p.start).getFullYear();
+  const label = p.key === "quarter" ? `Q${Math.floor(day(p.start).getMonth() / 3) + 1} ${year} · ` : p.key === "year" ? `${year} · ` : "";
   return (
-    <section className={cn(card, "p-4", className)}>
+    <div>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-[15px] font-bold">{t("mcTitle")}</h2>
-        <span className="flex items-center gap-1.5 text-[12px] text-os-muted">
-          {rangeText(lang)} <CalendarDays className="h-4 w-4 text-os-brand" aria-hidden="true" />
+        <h2 className="text-[15px] font-bold">{t(month ? "mcTitle" : p.key === "quarter" ? "mcTitleQ" : "mcTitleY")}</h2>
+        <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-os-muted">
+          {label}
+          {shortDate(p.start, lang)} – {shortDate(p.end, lang)} <CalendarDays className="h-4 w-4 text-os-brand" aria-hidden="true" />
         </span>
       </div>
       <div className="mt-1 flex items-end justify-between gap-2">
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-          <span className="os-display text-[30px] font-extrabold leading-tight">{shown(hidden, money(spent, o.currency, lang))}</span>
-          {budgetCents > 0 && <span className="text-[14px] text-os-muted">{t("mcOf", { amount: shown(hidden, money(budgetCents, o.currency, lang)) })}</span>}
+          <span className="os-display text-[30px] font-extrabold leading-tight">{shown(hidden, money(spent, currency, lang))}</span>
+          {month && budgetCents > 0 && <span className="text-[14px] text-os-muted">{t("mcOf", { amount: shown(hidden, money(budgetCents, currency, lang)) })}</span>}
         </p>
         {chip && !hidden && <span className={cn("mb-1.5 shrink-0 rounded-full px-2.5 py-1 text-[13px] font-bold", chip.tone)}>{chip.p}%</span>}
       </div>
-      {budgetCents > 0 && (
+      {month && budgetCents > 0 && (
         <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-os-line-soft">
           <div className={cn("h-full rounded-full", chip.p > 100 ? "bg-os-danger" : "bg-os-brand")} style={{ width: `${width}%` }} />
         </div>
       )}
+      {!month && spent > 0 && (
+        <p className="text-[13px] text-os-muted">{t("mcAvg", { amount: shown(hidden, money(Math.round(spent / monthsCovered(p) / 100) * 100, currency, lang)) })}</p>
+      )}
+      {!month && p.data_from && <p className="mt-1 text-[12px] text-os-muted">{t("mcSince", { date: shortDate(p.data_from, lang) })}</p>}
       <div className="mt-4">
-        <Breakdown o={o} hidden={hidden} />
+        <Breakdown cats={p.by_category} total={spent} currency={currency} hidden={hidden} />
       </div>
+    </div>
+  );
+}
+
+const PERIODS = [
+  ["month", "mcMonth"],
+  ["quarter", "mcQuarter"],
+  ["year", "mcYear"],
+];
+
+// Home: what was spent this month, quarter and year. Swipe, or tap a period.
+export function MonthCard({ o, hidden, budgetCents = 0, className }) {
+  const t = useT();
+  const api = useApi();
+  const [periods, setPeriods] = useState(null);
+  const [active, setActive] = useState(0);
+  const panels = useRef(null);
+  useEffect(() => {
+    api
+      .finPeriods(todayISO())
+      .then((d) => setPeriods(d.periods || []))
+      .catch(() => setPeriods([]));
+  }, [api]);
+  const month = { key: "month", start: o.month.start, end: todayISO(), spent_cents: o.month.spent_cents, by_category: o.month.by_category };
+  const slides = [month, ...["quarter", "year"].map((k) => periods?.find((p) => p.key === k))];
+  // The quarter and year couldn't load: show the month only.
+  const shownSlides = periods && !periods.length ? [month] : slides;
+  const go = (i) => {
+    const el = panels.current;
+    if (el) el.scrollTo({ left: i * el.clientWidth, behavior: "smooth" });
+    setActive(i);
+  };
+  const onScroll = (e) => {
+    const el = e.currentTarget;
+    const i = Math.round(el.scrollLeft / Math.max(el.clientWidth, 1));
+    if (i !== active) setActive(i);
+  };
+  return (
+    <section className={cn(card, "p-4", className)}>
+      {shownSlides.length > 1 && (
+        <div role="tablist" aria-label={t("mcPeriods")} className="mb-3 grid grid-cols-3 gap-1 rounded-full bg-os-line-soft p-1">
+          {PERIODS.map(([k, label], i) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={active === i}
+              onClick={() => go(i)}
+              className={cn("h-8 rounded-full text-[12.5px] font-semibold transition", active === i ? "bg-os-card text-os-ink shadow-sm" : "text-os-muted")}
+            >
+              {t(label)}
+            </button>
+          ))}
+        </div>
+      )}
+      <div ref={panels} onScroll={onScroll} className="-mx-4 flex snap-x snap-mandatory items-start overflow-x-auto [scrollbar-width:none]">
+        {shownSlides.map((p, i) => (
+          <div key={PERIODS[i][0]} role="tabpanel" inert={active !== i} className="w-full shrink-0 snap-start px-4">
+            <PeriodSlide p={p} currency={o.currency} hidden={hidden} budgetCents={budgetCents} />
+          </div>
+        ))}
+      </div>
+      {shownSlides.length > 1 && (
+        <div className="mt-3 flex justify-center gap-1.5" aria-hidden="true">
+          {shownSlides.map((_, i) => (
+            <span key={i} className={cn("h-1.5 rounded-full transition-all", active === i ? "w-5 bg-os-brand" : "w-1.5 bg-os-line")} />
+          ))}
+        </div>
+      )}
       <CardLinks budget={budgetCents} />
     </section>
   );
@@ -253,7 +347,7 @@ export function WhereItWent({ o, hidden, budgetCents = 0 }) {
   return (
     <section className={cn(card, "p-4")}>
       <h2 className="mb-3 text-[15px] font-bold">{t("finByCategory")}</h2>
-      <Breakdown o={o} hidden={hidden} />
+      <Breakdown cats={o.month.by_category} total={o.month.spent_cents} currency={o.currency} hidden={hidden} />
       <CardLinks budget={budgetCents} />
     </section>
   );
@@ -263,7 +357,12 @@ export function WhereItWent({ o, hidden, budgetCents = 0 }) {
 
 export const DEBT_TOOL = { to: "/onsave/debt", icon: TrendingDown, color: "#d64545", title: "tlDebt", body: "tlDebtBody", short: "tlDebt2" };
 
+export const INCOME_TOOL = { to: "/onsave/income", icon: BadgeDollarSign, color: "#0b8a5a", title: "tlIncome", body: "tlIncomeBody", short: "tlIncome2" };
+
 export const TOOLS = [
+  INCOME_TOOL,
+  { to: "/onsave/credit", icon: CreditCard, color: "#2f7de1", title: "tlCredit", body: "tlCreditBody", short: "tlCredit2" },
+  { to: "/onsave/scams", icon: ShieldAlert, color: "#c2410c", title: "tlScam", body: "tlScamBody", short: "tlScam2" },
   { to: "/onsave/deals", icon: Tag, color: "#7c4dff", title: "tlDeals", body: "tlDealsBody", short: "tlDeals2" },
   { to: "/onsave/subscriptions", icon: RefreshCcw, color: "#1f9d61", title: "tlSubs", body: "tlSubsBody", short: "tlSubs2" },
   { to: "/onsave/remit", icon: Globe2, color: "#2f7de1", title: "tlRemit", body: "tlRemitBody", short: "tlRemit2" },
@@ -274,7 +373,8 @@ export const TOOLS = [
 
 // The tools grid: debt payoff first, in place of the remittance optimizer
 // (still in the tool chips and in AI Fin Tools pages).
-const GRID = [DEBT_TOOL, ...TOOLS.filter((x) => x.to !== "/onsave/remit")];
+// Income Boost has its own wide card above the grid.
+const GRID = [DEBT_TOOL, ...TOOLS.filter((x) => x.to !== "/onsave/remit" && x !== INCOME_TOOL)];
 
 export function ToolIcon({ tool, size = 44 }) {
   const Icon = tool.icon;
@@ -298,6 +398,17 @@ export function ToolsCard() {
           <p className="text-[13px] text-os-muted">{t("tlBody")}</p>
         </div>
       </div>
+      <Link to={INCOME_TOOL.to} className={cn(card, "mb-2.5 flex items-center gap-3 rounded-2xl p-3 transition hover:border-os-brand/40 active:scale-[0.99]")}>
+        <ToolIcon tool={INCOME_TOOL} size={44} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2 text-[14.5px] font-bold">
+            {t(INCOME_TOOL.title)}
+            <span className="rounded-full bg-[#0b8a5a1f] px-2 py-0.5 text-[11px] font-bold text-[#0b8a5a]">{t("tlNew")}</span>
+          </span>
+          <span className="block text-[12.5px] leading-snug text-os-muted">{t(INCOME_TOOL.body)}</span>
+        </span>
+        <ChevronRight className="h-5 w-5 shrink-0 text-os-muted" aria-hidden="true" />
+      </Link>
       <div className="grid grid-cols-2 gap-2.5">
         {GRID.map((x) => (
           <Link key={x.to} to={x.to} className={cn(card, "flex flex-col gap-2 rounded-2xl p-3 transition hover:border-os-brand/40 active:scale-[0.98]")}>

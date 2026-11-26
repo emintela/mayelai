@@ -30,6 +30,14 @@ import (
 //	GET    /api/fin/debts?extra=&today=    POST /api/fin/debts/enable    PUT /api/fin/debts/:account {apr, min_cents}
 //	GET    /api/fin/sent-home?today=     money sent through remittance services
 //	GET    /api/fin/subscriptions?today= payments that come back every month
+//	GET    /api/fin/periods?today=       spending this month, quarter and year
+//	GET    /api/fin/income?today=        income by payer and the extra-income goal
+//	PUT    /api/fin/income/goal          {goal_cents}
+//	GET    /api/fin/credit               credit builder: steps done, scores, cards
+//	PUT    /api/fin/credit/steps/:step   {done}
+//	POST   /api/fin/credit/scores?today= {score, on}
+//	DELETE /api/fin/credit/scores/:id
+//	GET    /api/fin/scam-check?today=    payments in the ways scammers ask to be paid
 func registerFin(api fiber.Router, d Deps) {
 	f := api.Group("/fin")
 	// Using AI Fin keeps the person's banks connected (see StartFinSync).
@@ -248,6 +256,82 @@ func registerFin(api fiber.Router, d Deps) {
 			return finError(c, err)
 		}
 		return c.JSON(v)
+	})
+	f.Get("/credit", on, func(c fiber.Ctx) error {
+		v, err := d.Fin.Credit(c.Context(), auth.UserID(c))
+		if err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(v)
+	})
+	f.Put("/credit/steps/:step", on, func(c fiber.Ctx) error {
+		var body struct {
+			Done bool `json:"done"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return finError(c, fin.ErrInvalid)
+		}
+		if err := d.Fin.SetCreditStep(c.Context(), auth.UserID(c), c.Params("step"), body.Done); err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(fiber.Map{"ok": true})
+	})
+	f.Post("/credit/scores", on, func(c fiber.Ctx) error {
+		var body struct {
+			Score int    `json:"score"`
+			On    string `json:"on"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return finError(c, fin.ErrInvalid)
+		}
+		v, err := d.Fin.AddCreditScore(c.Context(), auth.UserID(c), body.Score, body.On, clientToday(c.Query("today")))
+		if err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(v)
+	})
+	f.Delete("/credit/scores/:id", on, func(c fiber.Ctx) error {
+		id, err := uuid.Parse(c.Params("id"))
+		if err != nil {
+			return finError(c, fin.ErrInvalid)
+		}
+		if err := d.Fin.DeleteCreditScore(c.Context(), auth.UserID(c), id); err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(fiber.Map{"ok": true})
+	})
+	f.Get("/scam-check", on, func(c fiber.Ctx) error {
+		v, err := d.Fin.ScamCheck(c.Context(), auth.UserID(c), clientToday(c.Query("today")))
+		if err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(v)
+	})
+	f.Get("/periods", on, func(c fiber.Ctx) error {
+		v, err := d.Fin.Periods(c.Context(), auth.UserID(c), clientToday(c.Query("today")))
+		if err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(v)
+	})
+	f.Get("/income", on, func(c fiber.Ctx) error {
+		v, err := d.Fin.Income(c.Context(), auth.UserID(c), clientToday(c.Query("today")))
+		if err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(v)
+	})
+	f.Put("/income/goal", on, func(c fiber.Ctx) error {
+		var body struct {
+			GoalCents int64 `json:"goal_cents"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return finError(c, fin.ErrInvalid)
+		}
+		if err := d.Fin.SetIncomeGoal(c.Context(), auth.UserID(c), body.GoalCents); err != nil {
+			return finError(c, err)
+		}
+		return c.JSON(fiber.Map{"ok": true})
 	})
 	f.Get("/tips", on, func(c fiber.Ctx) error {
 		tips, err := d.Fin.Tips(c.Context(), auth.UserID(c), clientToday(c.Query("today")))
