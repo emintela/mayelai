@@ -16,7 +16,7 @@ type Store struct{ pool *pgxpool.Pool }
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 // loanCols selects a loan plus its paid total and last reminder time.
-const loanCols = `l.id, l.owner_name, l.direction, l.counterparty_name, l.counterparty_phone, l.amount_cents,
+const loanCols = `l.id, l.owner_name, l.direction, l.counterparty_name, l.counterparty_phone, l.amount_cents, l.interest_cents,
 	COALESCE((SELECT sum(p.amount_cents) FROM money_payments p WHERE p.loan_id = l.id), 0),
 	l.currency, l.lent_on, l.due_on, l.note, l.reminder_language, l.status, l.closed_at,
 	l.share_token, l.response, l.response_note, l.responded_at,
@@ -27,7 +27,7 @@ func scanLoan(row pgx.Row) (*Loan, error) {
 	var l Loan
 	var lent time.Time
 	var due *time.Time
-	err := row.Scan(&l.ID, &l.OwnerName, &l.Direction, &l.CounterpartyName, &l.CounterpartyPhone, &l.AmountCents,
+	err := row.Scan(&l.ID, &l.OwnerName, &l.Direction, &l.CounterpartyName, &l.CounterpartyPhone, &l.AmountCents, &l.InterestCents,
 		&l.PaidCents, &l.Currency, &lent, &due, &l.Note, &l.ReminderLanguage, &l.Status, &l.ClosedAt,
 		&l.ShareToken, &l.Response, &l.ResponseNote, &l.RespondedAt, &l.LastRemindedAt,
 		&l.CreatedAt, &l.UpdatedAt)
@@ -41,7 +41,7 @@ func scanLoan(row pgx.Row) (*Loan, error) {
 	if due != nil {
 		l.DueOn = &Date{*due}
 	}
-	l.OutstandingCents = max(l.AmountCents-l.PaidCents, 0)
+	l.OutstandingCents = max(l.AmountCents+l.InterestCents-l.PaidCents, 0)
 	return &l, nil
 }
 
@@ -85,10 +85,10 @@ func (s *Store) Create(ctx context.Context, owner string, n NewLoan, today time.
 	var id uuid.UUID
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO money_loans (owner_id, owner_name, direction, counterparty_name, counterparty_phone,
-			amount_cents, currency, lent_on, due_on, note, reminder_language, share_token)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			amount_cents, interest_cents, currency, lent_on, due_on, note, reminder_language, share_token)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		RETURNING id`,
-		owner, v.ownerName, v.direction, v.name, v.phone, v.cents, v.currency, v.lentOn.Time, dueOn,
+		owner, v.ownerName, v.direction, v.name, v.phone, v.cents, v.interest.Cents(v.cents), v.currency, v.lentOn.Time, dueOn,
 		v.note, v.lang, newToken()).Scan(&id); err != nil {
 		return nil, err
 	}
@@ -240,9 +240,10 @@ func (s *Store) Update(ctx context.Context, owner string, id uuid.UUID, p LoanPa
 	return s.Get(ctx, owner, id)
 }
 
-// lockOpen locks one of the owner's loans and returns its status and outstanding amount.
+// lockLoan locks one of the owner's loans and returns its status, the total
+// to repay (amount plus interest) and what was paid.
 func lockLoan(ctx context.Context, tx pgx.Tx, owner string, id uuid.UUID) (status string, amount, paid int64, err error) {
-	err = tx.QueryRow(ctx, `SELECT status, amount_cents FROM money_loans WHERE id = $1 AND owner_id = $2 FOR UPDATE`,
+	err = tx.QueryRow(ctx, `SELECT status, amount_cents + interest_cents FROM money_loans WHERE id = $1 AND owner_id = $2 FOR UPDATE`,
 		id, owner).Scan(&status, &amount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", 0, 0, ErrNotFound
@@ -458,6 +459,7 @@ type PublicLoan struct {
 	Direction        string     `json:"direction"` // owner's side: "lent" means the viewer borrowed
 	CounterpartyName string     `json:"counterparty_name"`
 	AmountCents      int64      `json:"amount_cents"`
+	InterestCents    int64      `json:"interest_cents"`
 	PaidCents        int64      `json:"paid_cents"`
 	OutstandingCents int64      `json:"outstanding_cents"`
 	Currency         string     `json:"currency"`
@@ -483,7 +485,7 @@ func (s *Store) ByToken(ctx context.Context, token string) (*PublicLoan, error) 
 	}
 	return &PublicLoan{
 		OwnerName: l.OwnerName, Direction: l.Direction, CounterpartyName: l.CounterpartyName,
-		AmountCents: l.AmountCents, PaidCents: l.PaidCents, OutstandingCents: l.OutstandingCents,
+		AmountCents: l.AmountCents, InterestCents: l.InterestCents, PaidCents: l.PaidCents, OutstandingCents: l.OutstandingCents,
 		Currency: l.Currency, LentOn: l.LentOn, DueOn: l.DueOn, Note: l.Note, Status: l.Status,
 		Response: l.Response, ResponseNote: l.ResponseNote, RespondedAt: l.RespondedAt,
 	}, nil

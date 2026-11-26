@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "@clerk/clerk-react";
-import { Check, CheckCircle2, Copy, ExternalLink, X } from "lucide-react";
+import { Check, CheckCircle2, Copy, ExternalLink, HandCoins, X } from "lucide-react";
 import { errorText, publicRequestApi, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { METHODS, formatDate, payLinks, todayISO } from "@/lib/money";
@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { LangSwitch } from "@/pages/money/parts";
 import { authURL } from "../Welcome";
 import { ErrorNote, LogoMark, Spinner, Wordmark, btnBrand, btnGhost, btnMoney, card, field, label, money, useOnSaveChrome } from "../ui";
-import { AlertsCard, StatusChip } from "./shared";
+import { AlertsCard, InterestPicker, RepayLine, StatusChip } from "./shared";
 
 function CopyButton({ text }) {
   const t = useT();
@@ -77,7 +77,9 @@ export default function RequestReply() {
   useOnSaveChrome();
   const [r, setR] = useState(null);
   const [state, setState] = useState("loading");
-  const [mode, setMode] = useState(null); // counter | decline | sent | thanks
+  const [mode, setMode] = useState(null); // counter | loan | decline | sent | thanks
+  const [intKind, setIntKind] = useState("");
+  const [intValue, setIntValue] = useState("");
   const [note, setNote] = useState("");
   const [offer, setOffer] = useState("");
   const [offerDue, setOfferDue] = useState("");
@@ -144,6 +146,22 @@ export default function RequestReply() {
   const canAnswer = !gift && r.status === "pending";
   const canPay = !gift && (r.status === "accepted" || (r.status === "pending" && r.kind !== "borrow"));
 
+  // Loan terms start from what they asked (amount, and interest for a borrow request).
+  const open = (m) => {
+    setMode(m);
+    setOffer(String(r.amount_cents / 100));
+    const i = r.kind === "borrow" ? r.interest : null;
+    setIntKind(i?.kind || "");
+    setIntValue(i?.kind === "percent" ? String(i.value / 100) : i?.kind === "fixed" ? String(i.value / 100) : "");
+  };
+  const offerCents = Math.round(parseFloat(String(offer || r.amount_cents / 100).replace(",", ".")) * 100) || 0;
+  const terms = () => ({
+    amount: offer.replace(",", "."),
+    due_on: offerDue,
+    note,
+    ...(intKind ? { interest: intKind, interest_value: intValue.replace(",", ".") } : {}),
+  });
+
   const noteField = (placeholder) => (
     <label className="block">
       <span className={label}>{placeholder}</span>
@@ -163,6 +181,7 @@ export default function RequestReply() {
         </div>
         <p className="mt-7 text-center text-[15px] text-os-deep-muted">{t(`osmAsk_${r.kind}`, { name: owner })}</p>
         <p className="os-display mt-1 text-center text-[56px] font-extrabold leading-none tracking-tight">{amount}</p>
+        <RepayLine amountCents={r.amount_cents} interestCents={r.interest_cents} currency={r.currency} className="mt-2 text-center text-os-mint" />
         {r.note && <p className="mt-3 text-center text-[15px]">“{r.note}”</p>}
       </div>
 
@@ -183,7 +202,7 @@ export default function RequestReply() {
                 <Check className="h-5 w-5" /> {t("osmAccept")}
               </button>
               <div className="grid grid-cols-2 gap-2">
-                <button type="button" onClick={() => setMode("counter")} className={btnGhost}>
+                <button type="button" onClick={() => open("counter")} className={btnGhost}>
                   {t("osmOfferOther")}
                 </button>
                 <button type="button" onClick={() => setMode("decline")} className={btnGhost}>
@@ -197,7 +216,7 @@ export default function RequestReply() {
           )}
 
           {/* Pay: owed / help right away, borrow once accepted */}
-          {canPay && mode !== "counter" && mode !== "decline" && (
+          {canPay && mode !== "counter" && mode !== "decline" && mode !== "loan" && (
             <div className="space-y-3">
               <h2 className="text-[15px] font-bold">{t("osmPayName", { name: owner })}</h2>
               <PayOptions r={r} />
@@ -215,7 +234,12 @@ export default function RequestReply() {
               </button>
               {r.status === "pending" && (
                 <div className="grid grid-cols-2 gap-2">
-                  <button type="button" onClick={() => setMode("counter")} className={btnGhost}>
+                  {r.kind === "help" && (
+                    <button type="button" onClick={() => open("loan")} className={cn(btnGhost, "col-span-2")}>
+                      <HandCoins className="h-4 w-4" /> {t("osmLendInstead")}
+                    </button>
+                  )}
+                  <button type="button" onClick={() => open("counter")} className={btnGhost}>
                     {t("osmOfferOther")}
                   </button>
                   <button type="button" onClick={() => setMode("decline")} className={btnGhost}>
@@ -262,16 +286,19 @@ export default function RequestReply() {
                 <input autoFocus inputMode="decimal" value={offer} onChange={(e) => setOffer(e.target.value)} className={field} />
               </label>
               {r.kind === "borrow" && (
-                <label className="block">
-                  <span className={label}>{t("osmOfferDate")}</span>
-                  <input type="date" min={todayISO()} value={offerDue} onChange={(e) => setOfferDue(e.target.value)} className={field} />
-                </label>
+                <>
+                  <label className="block">
+                    <span className={label}>{t("osmOfferDate")}</span>
+                    <input type="date" min={todayISO()} value={offerDue} onChange={(e) => setOfferDue(e.target.value)} className={field} />
+                  </label>
+                  <InterestPicker kind={intKind} setKind={setIntKind} value={intValue} setValue={setIntValue} cents={offerCents} currency={r.currency} id="counter-interest" />
+                </>
               )}
               {noteField(t("osmKindWord"))}
               <button
                 type="button"
                 disabled={busy || !offer}
-                onClick={() => act("counter", { amount: offer.replace(",", "."), due_on: offerDue, note })}
+                onClick={() => act("counter", r.kind === "borrow" ? terms() : { amount: offer.replace(",", "."), due_on: offerDue, note })}
                 className={cn(btnBrand, "w-full")}
               >
                 {t("osmSendOffer")}
@@ -282,8 +309,55 @@ export default function RequestReply() {
             </div>
           )}
 
+          {mode === "loan" && (
+            <div className="space-y-3">
+              <div>
+                <h2 className="text-[15px] font-bold">{t("osmLendTitle")}</h2>
+                <p className="text-[13px] text-os-muted">{t("osmLendBody", { name: owner })}</p>
+              </div>
+              <label className="block">
+                <span className={label}>
+                  {t("osmOfferAmount")} ({r.currency})
+                </span>
+                <input id="loan-amount" inputMode="decimal" value={offer} onChange={(e) => setOffer(e.target.value)} className={field} />
+              </label>
+              <label className="block">
+                <span className={label}>{t("osmOfferDate")}</span>
+                <input type="date" min={todayISO()} value={offerDue} onChange={(e) => setOfferDue(e.target.value)} className={field} />
+              </label>
+              <InterestPicker kind={intKind} setKind={setIntKind} value={intValue} setValue={setIntValue} cents={offerCents} currency={r.currency} id="loan-interest" />
+              {noteField(t("osmKindWord"))}
+              <button type="button" disabled={busy || !offer} onClick={() => act("counter", { ...terms(), as_loan: true })} className={cn(btnBrand, "w-full")}>
+                <HandCoins className="h-4 w-4" /> {t("osmSendLoanOffer")}
+              </button>
+              <button type="button" onClick={() => setMode(null)} className="w-full py-1 text-sm text-os-muted">
+                {t("back")}
+              </button>
+            </div>
+          )}
+
           {mode === "decline" && (
             <div className="space-y-3">
+              <p className="text-[13px] font-semibold text-os-muted">{t("osmPolite")}</p>
+              <div className="flex flex-col gap-1.5">
+                {[1, 2, 3, 4].map((n) => {
+                  const text = t(`osmDecline${n}`);
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      aria-pressed={note === text}
+                      onClick={() => setNote(text)}
+                      className={cn(
+                        "rounded-2xl border px-3.5 py-2.5 text-left text-[13.5px] leading-snug transition",
+                        note === text ? "border-os-brand bg-os-brand-soft" : "border-os-line bg-os-card hover:border-os-brand/40"
+                      )}
+                    >
+                      {text}
+                    </button>
+                  );
+                })}
+              </div>
               {noteField(t("osmKindWord"))}
               <button type="button" disabled={busy} onClick={() => act("decline", { note })} className={cn(btnGhost, "w-full text-os-danger")}>
                 <X className="h-4 w-4" /> {t("osmDecline")}
@@ -307,7 +381,8 @@ export default function RequestReply() {
 
           {r.status === "countered" && r.counter_amount_cents && (
             <div className="space-y-2">
-              <p className="text-sm">{t("osmYouOffered", { amount: money(r.counter_amount_cents, r.currency, lang), name: owner })}</p>
+              <p className="text-sm">{t(r.counter_as_loan ? "osmYouOfferedLoan" : "osmYouOffered", { amount: money(r.counter_amount_cents, r.currency, lang), name: owner })}</p>
+              <RepayLine amountCents={r.counter_amount_cents} interestCents={r.counter_interest_cents} currency={r.currency} />
               {mode !== "decline" && (
                 <button type="button" onClick={() => setMode("decline")} className="text-sm font-semibold text-os-muted">
                   {t("osmDecline")}

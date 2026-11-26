@@ -17,6 +17,11 @@ package money
 //
 // Gifts start as sent; the other person confirms "received" (with a thank-you).
 // When a borrow request is received it becomes a loan in the owner's Money.
+//
+// Interest: a borrow request can propose interest (a percent or a fixed
+// amount, added once). The other person can counter with other terms, and can
+// answer a help request with "yes, as a loan" (with or without interest);
+// once the asker accepts, it becomes a borrow request.
 
 import (
 	"context"
@@ -37,30 +42,35 @@ var ErrRequestTaken = errors.New("money: request linked to another account")
 const maxRecipients = 20
 
 type Request struct {
-	ID                 uuid.UUID  `json:"id"`
-	OwnerName          string     `json:"owner_name"`
-	Kind               string     `json:"kind"`
-	CounterpartyName   string     `json:"counterparty_name"`
-	CounterpartyPhone  *string    `json:"counterparty_phone"`
-	Linked             bool       `json:"linked"` // the other person has opened it signed in (gets push alerts)
-	AmountCents        int64      `json:"amount_cents"`
-	Currency           string     `json:"currency"`
-	Note               string     `json:"note"`
-	DueOn              *Date      `json:"due_on"`
-	Status             string     `json:"status"`
-	CounterAmountCents *int64     `json:"counter_amount_cents"`
-	CounterDueOn       *Date      `json:"counter_due_on"`
-	ResponseNote       string     `json:"response_note"`
-	Method             string     `json:"method"`
-	ThanksNote         string     `json:"thanks_note"`
-	SplitID            *uuid.UUID `json:"split_id"`
-	LoanID             *uuid.UUID `json:"loan_id"`
-	ShareToken         string     `json:"share_token"`
-	RespondedAt        *time.Time `json:"responded_at"`
-	SentAt             *time.Time `json:"sent_at"`
-	ReceivedAt         *time.Time `json:"received_at"`
-	CreatedAt          time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	ID                   uuid.UUID  `json:"id"`
+	OwnerName            string     `json:"owner_name"`
+	Kind                 string     `json:"kind"`
+	CounterpartyName     string     `json:"counterparty_name"`
+	CounterpartyPhone    *string    `json:"counterparty_phone"`
+	Linked               bool       `json:"linked"` // the other person has opened it signed in (gets push alerts)
+	AmountCents          int64      `json:"amount_cents"`
+	Currency             string     `json:"currency"`
+	Note                 string     `json:"note"`
+	DueOn                *Date      `json:"due_on"`
+	Status               string     `json:"status"`
+	CounterAmountCents   *int64     `json:"counter_amount_cents"`
+	CounterDueOn         *Date      `json:"counter_due_on"`
+	Interest             Interest   `json:"interest"`
+	InterestCents        int64      `json:"interest_cents"`
+	CounterInterest      Interest   `json:"counter_interest"`
+	CounterInterestCents int64      `json:"counter_interest_cents"`
+	CounterAsLoan        bool       `json:"counter_as_loan"` // a help request answered "yes, as a loan"
+	ResponseNote         string     `json:"response_note"`
+	Method               string     `json:"method"`
+	ThanksNote           string     `json:"thanks_note"`
+	SplitID              *uuid.UUID `json:"split_id"`
+	LoanID               *uuid.UUID `json:"loan_id"`
+	ShareToken           string     `json:"share_token"`
+	RespondedAt          *time.Time `json:"responded_at"`
+	SentAt               *time.Time `json:"sent_at"`
+	ReceivedAt           *time.Time `json:"received_at"`
+	CreatedAt            time.Time  `json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
 
 	ownerID, counterpartyUserID string
 }
@@ -82,7 +92,8 @@ func (r *Request) Open() bool {
 
 const reqCols = `id, owner_id, owner_name, kind, counterparty_name, counterparty_phone, counterparty_user_id,
 	amount_cents, currency, note, due_on, status, counter_amount_cents, counter_due_on, response_note,
-	method, thanks_note, split_id, loan_id, share_token, responded_at, sent_at, received_at, created_at, updated_at`
+	method, thanks_note, split_id, loan_id, share_token, responded_at, sent_at, received_at, created_at, updated_at,
+	interest_kind, interest_value, counter_interest_kind, counter_interest_value, counter_as_loan`
 
 func scanRequest(row pgx.Row) (*Request, error) {
 	var r Request
@@ -91,13 +102,15 @@ func scanRequest(row pgx.Row) (*Request, error) {
 	err := row.Scan(&r.ID, &r.ownerID, &r.OwnerName, &r.Kind, &r.CounterpartyName, &r.CounterpartyPhone, &cpUser,
 		&r.AmountCents, &r.Currency, &r.Note, &due, &r.Status, &r.CounterAmountCents, &counterDue, &r.ResponseNote,
 		&r.Method, &r.ThanksNote, &r.SplitID, &r.LoanID, &r.ShareToken, &r.RespondedAt, &r.SentAt, &r.ReceivedAt,
-		&r.CreatedAt, &r.UpdatedAt)
+		&r.CreatedAt, &r.UpdatedAt,
+		&r.Interest.Kind, &r.Interest.Value, &r.CounterInterest.Kind, &r.CounterInterest.Value, &r.CounterAsLoan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	r.setInterestCents()
 	if cpUser != nil {
 		r.counterpartyUserID = *cpUser
 		r.Linked = true
@@ -109,6 +122,15 @@ func scanRequest(row pgx.Row) (*Request, error) {
 		r.CounterDueOn = &Date{*counterDue}
 	}
 	return &r, nil
+}
+
+func (r *Request) setInterestCents() {
+	r.InterestCents = r.Interest.Cents(r.AmountCents)
+	counter := r.AmountCents
+	if r.CounterAmountCents != nil {
+		counter = *r.CounterAmountCents
+	}
+	r.CounterInterestCents = r.CounterInterest.Cents(counter)
 }
 
 func scanRequests(rows pgx.Rows) ([]Request, error) {
@@ -144,6 +166,9 @@ type NewRequest struct {
 	Split      bool        `json:"split"`
 	IncludeMe  bool        `json:"include_me"`
 	Method     string      `json:"method"` // gift: how it was sent
+	// Borrow only: interest the asker offers to pay ("", "percent", "fixed").
+	Interest      string `json:"interest"`
+	InterestValue string `json:"interest_value"`
 }
 
 type validRecipient struct {
@@ -152,7 +177,7 @@ type validRecipient struct {
 	cents int64
 }
 
-func (n NewRequest) validate(today time.Time) (ownerName, note, method, currency string, due *time.Time, people []validRecipient, err error) {
+func (n NewRequest) validate(today time.Time) (ownerName, note, method, currency string, due *time.Time, interest Interest, people []validRecipient, err error) {
 	if !RequestKinds[n.Kind] {
 		err = invalid("Choose what this is for.")
 		return
@@ -181,6 +206,13 @@ func (n NewRequest) validate(today time.Time) (ownerName, note, method, currency
 	}
 	if len(n.Recipients) > maxRecipients {
 		err = invalid("You can send to at most %d people at once.", maxRecipients)
+		return
+	}
+	if interest, err = ParseInterest(n.Interest, n.InterestValue); err != nil {
+		return
+	}
+	if !interest.None() && n.Kind != "borrow" {
+		err = invalid("Only a loan can have interest.")
 		return
 	}
 	if n.Split && n.Kind != "owed" {
@@ -241,7 +273,7 @@ func (n NewRequest) validate(today time.Time) (ownerName, note, method, currency
 // matches someone who already opened one of the owner's requests signed in is
 // linked to that account right away (so they get a push alert).
 func (s *Store) CreateRequests(ctx context.Context, owner string, n NewRequest, today time.Time) ([]Request, error) {
-	ownerName, note, method, currency, due, people, err := n.validate(today)
+	ownerName, note, method, currency, due, interest, people, err := n.validate(today)
 	if err != nil {
 		return nil, err
 	}
@@ -265,15 +297,16 @@ func (s *Store) CreateRequests(ctx context.Context, owner string, n NewRequest, 
 		var id uuid.UUID
 		err := tx.QueryRow(ctx, `
 			INSERT INTO money_requests (owner_id, owner_name, kind, counterparty_name, counterparty_phone, counterparty_user_id,
-				amount_cents, currency, note, due_on, status, method, split_id, share_token, sent_at)
+				amount_cents, currency, note, due_on, status, method, split_id, share_token, sent_at, interest_kind, interest_value)
 			VALUES ($1, $2, $3, $4, $5,
 				(SELECT r.counterparty_user_id FROM money_requests r
 				 WHERE r.owner_id = $1 AND r.counterparty_user_id IS NOT NULL AND $5::text IS NOT NULL
 				   AND regexp_replace(r.counterparty_phone, '[^0-9]', '', 'g') = regexp_replace($5::text, '[^0-9]', '', 'g')
 				 ORDER BY r.created_at DESC LIMIT 1),
-				$6, $7, $8, $9, $10, $11, $12, $13, $14)
+				$6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 			RETURNING id`,
-			owner, ownerName, n.Kind, p.name, p.phone, p.cents, currency, note, due, status, method, splitID, newToken(), sentAt).Scan(&id)
+			owner, ownerName, n.Kind, p.name, p.phone, p.cents, currency, note, due, status, method, splitID, newToken(), sentAt,
+			interest.Kind, interest.Value).Scan(&id)
 		if err != nil {
 			return nil, err
 		}
@@ -367,10 +400,13 @@ func (s *Store) change(ctx context.Context, where string, arg any, fn func(tx pg
 	}
 	if _, err := tx.Exec(ctx, `UPDATE money_requests SET status = $2, amount_cents = $3, due_on = $4,
 		counter_amount_cents = $5, counter_due_on = $6, response_note = $7, method = $8, thanks_note = $9,
-		loan_id = $10, counterparty_user_id = $11, responded_at = $12, sent_at = $13, received_at = $14, updated_at = now()
+		loan_id = $10, counterparty_user_id = $11, responded_at = $12, sent_at = $13, received_at = $14,
+		kind = $15, interest_kind = $16, interest_value = $17, counter_interest_kind = $18, counter_interest_value = $19,
+		counter_as_loan = $20, updated_at = now()
 		WHERE id = $1`,
 		r.ID, r.Status, r.AmountCents, due, r.CounterAmountCents, counterDue, r.ResponseNote, r.Method, r.ThanksNote,
-		r.LoanID, cpUser, r.RespondedAt, r.SentAt, r.ReceivedAt); err != nil {
+		r.LoanID, cpUser, r.RespondedAt, r.SentAt, r.ReceivedAt,
+		r.Kind, r.Interest.Kind, r.Interest.Value, r.CounterInterest.Kind, r.CounterInterest.Value, r.CounterAsLoan); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -409,6 +445,13 @@ func (s *Store) OwnerAction(ctx context.Context, owner string, id uuid.UUID, act
 			if r.CounterDueOn != nil {
 				r.DueOn = r.CounterDueOn
 			}
+			// Their terms replace the asker's; "yes, as a loan" makes it a loan.
+			if r.Kind == "borrow" || r.CounterAsLoan {
+				r.Interest = r.CounterInterest
+			}
+			if r.CounterAsLoan {
+				r.Kind = "borrow"
+			}
 			r.Status = "accepted"
 		case "received":
 			if !r.OwnerReceives() || !oneOf(r.Status, "pending", "accepted", "sent") {
@@ -435,11 +478,11 @@ func borrowToLoan(ctx context.Context, tx pgx.Tx, r *Request, today time.Time) e
 	var id uuid.UUID
 	err := tx.QueryRow(ctx, `
 		INSERT INTO money_loans (owner_id, owner_name, direction, counterparty_name, counterparty_phone,
-			amount_cents, currency, lent_on, due_on, note, share_token, response, responded_at)
-		VALUES ($1, $2, 'borrowed', $3, $4, $5, $6, $7, $8, $9, $10, 'confirmed', now())
+			amount_cents, interest_cents, currency, lent_on, due_on, note, share_token, response, responded_at)
+		VALUES ($1, $2, 'borrowed', $3, $4, $5, $6, $7, $8, $9, $10, $11, 'confirmed', now())
 		RETURNING id`,
-		r.ownerID, r.OwnerName, r.CounterpartyName, r.CounterpartyPhone, r.AmountCents, r.Currency, today, due,
-		r.Note, newToken()).Scan(&id)
+		r.ownerID, r.OwnerName, r.CounterpartyName, r.CounterpartyPhone, r.AmountCents, r.Interest.Cents(r.AmountCents),
+		r.Currency, today, due, r.Note, newToken()).Scan(&id)
 	if err != nil {
 		return err
 	}
@@ -453,6 +496,10 @@ type Reply struct {
 	Amount string `json:"amount"` // counter
 	DueOn  string `json:"due_on"` // counter
 	Method string `json:"method"` // sent
+	// counter: other terms for a loan, or a help request answered as a loan.
+	AsLoan        bool   `json:"as_loan"`
+	Interest      string `json:"interest"`
+	InterestValue string `json:"interest_value"`
 }
 
 // Respond: the other person's answer through the link — "accept", "decline",
@@ -490,11 +537,24 @@ func (s *Store) RespondRequest(ctx context.Context, token, action string, rp Rep
 			if !ask || r.Status != "pending" {
 				return ErrState
 			}
-			cents, err := ParseAmount(rp.Amount)
+			if rp.AsLoan && r.Kind != "help" {
+				return invalid("Only a request for help can be answered as a loan.")
+			}
+			interest, err := ParseInterest(rp.Interest, rp.InterestValue)
 			if err != nil {
 				return err
 			}
+			if !interest.None() && r.Kind != "borrow" && !rp.AsLoan {
+				return invalid("Only a loan can have interest.")
+			}
+			cents := r.AmountCents // same amount unless they offer another
+			if strings.TrimSpace(rp.Amount) != "" {
+				if cents, err = ParseAmount(rp.Amount); err != nil {
+					return err
+				}
+			}
 			r.CounterAmountCents, r.CounterDueOn = &cents, nil
+			r.CounterInterest, r.CounterAsLoan = interest, rp.AsLoan
 			if rp.DueOn != "" {
 				d, err := ParseDate(rp.DueOn)
 				if err != nil {
@@ -556,27 +616,32 @@ func (s *Store) ClaimRequest(ctx context.Context, user, token string) (*Request,
 // PublicRequest is what the other person sees: no phone number, plus the
 // owner's payment handles when the owner is the one receiving money.
 type PublicRequest struct {
-	Token              string      `json:"token"`
-	OwnerName          string      `json:"owner_name"`
-	Kind               string      `json:"kind"`
-	CounterpartyName   string      `json:"counterparty_name"`
-	AmountCents        int64       `json:"amount_cents"`
-	Currency           string      `json:"currency"`
-	Note               string      `json:"note"`
-	DueOn              *Date       `json:"due_on"`
-	Status             string      `json:"status"`
-	CounterAmountCents *int64      `json:"counter_amount_cents"`
-	CounterDueOn       *Date       `json:"counter_due_on"`
-	ResponseNote       string      `json:"response_note"`
-	Method             string      `json:"method"`
-	ThanksNote         string      `json:"thanks_note"`
-	Split              bool        `json:"split"`
-	RespondedAt        *time.Time  `json:"responded_at"`
-	SentAt             *time.Time  `json:"sent_at"`
-	ReceivedAt         *time.Time  `json:"received_at"`
-	CreatedAt          time.Time   `json:"created_at"`
-	UpdatedAt          time.Time   `json:"updated_at"`
-	PayTo              *PayProfile `json:"pay_to,omitempty"`
+	Token                string      `json:"token"`
+	OwnerName            string      `json:"owner_name"`
+	Kind                 string      `json:"kind"`
+	CounterpartyName     string      `json:"counterparty_name"`
+	AmountCents          int64       `json:"amount_cents"`
+	Currency             string      `json:"currency"`
+	Note                 string      `json:"note"`
+	DueOn                *Date       `json:"due_on"`
+	Status               string      `json:"status"`
+	CounterAmountCents   *int64      `json:"counter_amount_cents"`
+	CounterDueOn         *Date       `json:"counter_due_on"`
+	Interest             Interest    `json:"interest"`
+	InterestCents        int64       `json:"interest_cents"`
+	CounterInterest      Interest    `json:"counter_interest"`
+	CounterInterestCents int64       `json:"counter_interest_cents"`
+	CounterAsLoan        bool        `json:"counter_as_loan"`
+	ResponseNote         string      `json:"response_note"`
+	Method               string      `json:"method"`
+	ThanksNote           string      `json:"thanks_note"`
+	Split                bool        `json:"split"`
+	RespondedAt          *time.Time  `json:"responded_at"`
+	SentAt               *time.Time  `json:"sent_at"`
+	ReceivedAt           *time.Time  `json:"received_at"`
+	CreatedAt            time.Time   `json:"created_at"`
+	UpdatedAt            time.Time   `json:"updated_at"`
+	PayTo                *PayProfile `json:"pay_to,omitempty"`
 }
 
 func (s *Store) publicView(ctx context.Context, r *Request) (*PublicRequest, error) {
@@ -584,6 +649,8 @@ func (s *Store) publicView(ctx context.Context, r *Request) (*PublicRequest, err
 		Token: r.ShareToken, OwnerName: r.OwnerName, Kind: r.Kind, CounterpartyName: r.CounterpartyName,
 		AmountCents: r.AmountCents, Currency: r.Currency, Note: r.Note, DueOn: r.DueOn, Status: r.Status,
 		CounterAmountCents: r.CounterAmountCents, CounterDueOn: r.CounterDueOn, ResponseNote: r.ResponseNote,
+		Interest: r.Interest, InterestCents: r.InterestCents, CounterInterest: r.CounterInterest,
+		CounterInterestCents: r.CounterInterestCents, CounterAsLoan: r.CounterAsLoan,
 		Method: r.Method, ThanksNote: r.ThanksNote, Split: r.SplitID != nil, RespondedAt: r.RespondedAt,
 		SentAt: r.SentAt, ReceivedAt: r.ReceivedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}

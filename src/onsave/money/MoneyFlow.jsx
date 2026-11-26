@@ -8,7 +8,7 @@ import { useLang, useT } from "@/lib/i18n";
 import { CURRENCIES, METHODS, todayISO } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Avatar, ErrorNote, TopBar, btnBrand, btnGhost, btnMoney, card, field, label, money } from "../ui";
-import { AlertsCard, KindIcon, messageFor } from "./shared";
+import { AlertsCard, InterestPicker, KindIcon, messageFor } from "./shared";
 
 const NAME_KEY = "mayelai.ownerName"; // shared with the loan form
 const remember = (k) => {
@@ -74,6 +74,9 @@ export default function MoneyFlow() {
   const [split, setSplit] = useState(false);
   const [includeMe, setIncludeMe] = useState(true);
   const [due, setDue] = useState("");
+  const [asLoan, setAsLoan] = useState(false); // help: "I'll pay it back"
+  const [intKind, setIntKind] = useState("");
+  const [intValue, setIntValue] = useState("");
   const [note, setNote] = useState("");
   const [method, setMethod] = useState("");
   const [ownerName, setOwnerName] = useState(() => remember(NAME_KEY));
@@ -87,6 +90,10 @@ export default function MoneyFlow() {
   useEffect(() => setKind(KINDS[mode][0]), [mode]);
 
   const cents = toCents(amount);
+  // Asking for help "as a loan" is a borrow request.
+  const sendKind = kind === "help" && asLoan ? "borrow" : kind;
+  const isLoan = sendKind === "borrow" || sendKind === "lend";
+  const interest = isLoan && intKind ? { interest: intKind, interest_value: String(intValue).replace(",", ".") } : {};
   const canSplit = kind === "owed" && people.length > 0;
   const splitting = canSplit && split;
   const shares = people.length + (includeMe ? 1 : 0);
@@ -128,27 +135,29 @@ export default function MoneyFlow() {
           note,
           reminder_language: lang === "fr" ? "fr" : "en",
           today: todayISO(),
+          ...interest,
         });
         setDone([{ ...p, ...base, kind, cents, due, token: loan.share_token, loan: true, id: loan.id }]);
       } else {
         const { requests } = await api.createRequests({
-          kind,
+          kind: sendKind,
           owner_name: ownerName,
           recipients: people.map((p) => ({ name: p.name, phone: p.phone })),
           amount: String(amount).replace(",", "."),
           currency,
           note,
-          due_on: kind === "borrow" ? due : "",
+          due_on: sendKind === "borrow" ? due : "",
           split: splitting,
           include_me: splitting && includeMe,
           method: kind === "gift" ? method : "",
           today: todayISO(),
+          ...interest,
         });
         setDone(
           requests.map((r) => ({
             name: r.counterparty_name,
             phone: r.counterparty_phone || "",
-            kind,
+            kind: sendKind,
             cents: r.amount_cents,
             currency,
             note,
@@ -359,11 +368,23 @@ export default function MoneyFlow() {
         </section>
       )}
 
-      {(kind === "borrow" || kind === "lend") && (
-        <label className="block">
-          <span className={label}>{t("osmPayBackBy")}</span>
-          <input type="date" min={todayISO()} value={due} onChange={(e) => setDue(e.target.value)} className={field} />
-        </label>
+      {kind === "help" && (
+        <section className={cn(card, "p-4")}>
+          <label className="flex items-center justify-between gap-3 text-sm font-semibold">
+            {t("osmAsLoan")}
+            <input type="checkbox" checked={asLoan} onChange={(e) => setAsLoan(e.target.checked)} className="h-5 w-5 accent-[#5a3fd4]" />
+          </label>
+          {!asLoan && <p className="mt-1 text-[12.5px] text-os-muted">{t("osmAsLoanBody")}</p>}
+        </section>
+      )}
+      {isLoan && (
+        <section className={cn(card, "space-y-4 p-4")}>
+          <label className="block">
+            <span className={label}>{t("osmPayBackBy")}</span>
+            <input type="date" min={todayISO()} value={due} onChange={(e) => setDue(e.target.value)} className={field} />
+          </label>
+          <InterestPicker kind={intKind} setKind={setIntKind} value={intValue} setValue={setIntValue} cents={cents} currency={currency} id="flow-interest" />
+        </section>
       )}
       {kind === "gift" && (
         <label className="block">

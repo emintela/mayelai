@@ -39,6 +39,72 @@ export function messageFor({ kind, name, cents, currency, note, due, token, loan
   return t(`osmMsg_${loan ? "lend" : kind}`, { name, amount, why, by, link });
 }
 
+// ---------- interest ----------
+
+// Interest the way people type it: a percent or a fixed amount, added once.
+export function interestCents(kind, value, cents) {
+  const n = parseFloat(String(value || "").replace(",", "."));
+  if (!(n > 0)) return 0;
+  if (kind === "percent") return Math.round((cents * n) / 100);
+  if (kind === "fixed") return Math.round(n * 100);
+  return 0;
+}
+
+// "$525 to repay, with $25 interest" (nothing without interest).
+export function RepayLine({ amountCents, interestCents: i, currency, className }) {
+  const t = useT();
+  const lang = useLang();
+  if (!(i > 0)) return null;
+  return (
+    <p className={cn("text-[13px] font-semibold text-os-warn", className)}>
+      {t("osmRepay", { total: money(amountCents + i, currency, lang), interest: money(i, currency, lang) })}
+    </p>
+  );
+}
+
+// None · Percent · Fixed amount, with the value and what it adds up to.
+export function InterestPicker({ kind, setKind, value, setValue, cents, currency, id = "interest" }) {
+  const t = useT();
+  const i = interestCents(kind, value, cents);
+  return (
+    <div className="space-y-2">
+      <span className={label}>{t("osmInterest")}</span>
+      <div role="radiogroup" aria-label={t("osmInterest")} className="grid grid-cols-3 gap-1 rounded-full bg-os-line-soft p-1">
+        {[["", "osmInterestNone"], ["percent", "osmInterestPct"], ["fixed", "osmInterestFixed"]].map(([k, l]) => (
+          <button
+            key={k || "none"}
+            type="button"
+            role="radio"
+            aria-checked={kind === k}
+            onClick={() => setKind(k)}
+            className={cn("h-9 rounded-full text-[12.5px] font-semibold transition", kind === k ? "bg-os-card text-os-ink shadow-sm" : "text-os-muted")}
+          >
+            {t(l)}
+          </button>
+        ))}
+      </div>
+      {kind && (
+        <label className="block">
+          <span className="sr-only">{t(kind === "percent" ? "osmInterestRate" : "osmInterestAmount")}</span>
+          <div className="relative">
+            <input
+              id={id}
+              inputMode="decimal"
+              value={value}
+              onChange={(e) => setValue(e.target.value.replace(/[^0-9.,]/g, "").slice(0, 9))}
+              placeholder={kind === "percent" ? "5" : "20"}
+              className={cn(field, "pr-14")}
+            />
+            <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-sm font-semibold text-os-muted">{kind === "percent" ? "%" : currency}</span>
+          </div>
+        </label>
+      )}
+      {kind && <p className="text-[12px] text-os-muted">{t("osmInterestHint")}</p>}
+      <RepayLine amountCents={cents} interestCents={i} currency={currency} />
+    </div>
+  );
+}
+
 // ---------- rows ----------
 
 // A request you made.

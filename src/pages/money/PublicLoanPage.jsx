@@ -72,6 +72,11 @@ export default function PublicLoanPage() {
           date: formatDate(loan.lent_on, lang, true),
         })}
       </p>
+      {loan.interest_cents > 0 && (
+        <p className="text-sm font-semibold">
+          {t("osmRepay", { total: formatMoney(loan.amount_cents + loan.interest_cents, loan.currency, lang), interest: formatMoney(loan.interest_cents, loan.currency, lang) })}
+        </p>
+      )}
       {loan.note && <p className="text-sm text-muted-foreground">“{loan.note}”</p>}
       {loan.paid_cents > 0 && (
         <p className="font-semibold">{t("pubStill", { amount: formatMoney(loan.outstanding_cents, loan.currency, lang) })}</p>

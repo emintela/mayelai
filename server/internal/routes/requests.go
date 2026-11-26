@@ -313,7 +313,21 @@ func replyMessage(r *money.Request, action, lang string) push.Message {
 		if r.CounterAmountCents != nil {
 			offer = amountText(*r.CounterAmountCents, r.Currency, lang)
 		}
-		msg.Title = pick(lang, who+" offered "+offer+" instead of "+a, who+" propose "+offer+" au lieu de "+a)
+		switch {
+		case r.CounterAsLoan:
+			msg.Title = pick(lang, who+" can lend you "+offer, who+" peut vous prêter "+offer)
+		case r.CounterAmountCents != nil && *r.CounterAmountCents == r.AmountCents:
+			msg.Title = pick(lang, who+" offered other terms for "+a, who+" propose d'autres conditions pour "+a)
+		default:
+			msg.Title = pick(lang, who+" offered "+offer+" instead of "+a, who+" propose "+offer+" au lieu de "+a)
+		}
+		if !r.CounterInterest.None() {
+			total := amountText(r.AmountCents+r.CounterInterestCents, r.Currency, lang)
+			if r.CounterAmountCents != nil {
+				total = amountText(*r.CounterAmountCents+r.CounterInterestCents, r.Currency, lang)
+			}
+			msg.Title += pick(lang, " (repay "+total+")", " (à rembourser "+total+")")
+		}
 		if msg.Body == "" {
 			msg.Body = pick(lang, "Tap to accept or cancel.", "Touchez pour accepter ou annuler.")
 		}

@@ -275,7 +275,7 @@ export default function LoanPage() {
   const open = loan.status === "open";
   const due = dueLabel(loan, t);
   const first = loan.counterparty_name;
-  const pct = Math.min(100, Math.round((loan.paid_cents / loan.amount_cents) * 100));
+  const pct = Math.min(100, Math.round((loan.paid_cents / (loan.amount_cents + (loan.interest_cents || 0))) * 100));
   const btn = "rounded-full border border-border px-4 py-2 text-sm font-medium transition hover:bg-accent";
 
   return (
@@ -297,7 +297,7 @@ export default function LoanPage() {
         </h1>
         <div className="mt-4 grid grid-cols-3 gap-2 text-center">
           {[
-            [t("original"), loan.amount_cents],
+            [loan.interest_cents > 0 ? t("osmInterestTotal") : t("original"), loan.amount_cents + (loan.interest_cents || 0)],
             [t("paid"), loan.paid_cents],
             [t("outstanding"), loan.outstanding_cents],
           ].map(([label, cents], i) => (

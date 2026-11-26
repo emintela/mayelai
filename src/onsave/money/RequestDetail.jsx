@@ -7,7 +7,7 @@ import { formatDate, todayISO } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { ShareButtons } from "../GroupDetail";
 import { Avatar, ErrorNote, Spinner, TopBar, btnBrand, btnGhost, btnMoney, card, money } from "../ui";
-import { KindIcon, StatusChip, messageFor, ownerReceives } from "./shared";
+import { KindIcon, RepayLine, StatusChip, messageFor, ownerReceives } from "./shared";
 
 // One request you made: its status, the other person's answer, what to do next.
 export default function RequestDetail() {
@@ -62,6 +62,7 @@ export default function RequestDetail() {
         </div>
         <p className="mt-3 text-sm text-os-muted">{t(`osmRow_${r.kind}`, { name })}</p>
         <p className="os-display mt-1 text-[48px] font-extrabold leading-none tracking-tight">{amount}</p>
+        <RepayLine amountCents={r.amount_cents} interestCents={r.interest_cents} currency={r.currency} className="mt-2" />
         {r.note && <p className="mt-2 text-[15px]">“{r.note}”</p>}
         <p className="mt-2 text-[13px] text-os-muted">
           {formatDate(r.created_at.slice(0, 10), lang)}
@@ -77,12 +78,13 @@ export default function RequestDetail() {
       {/* Their answer */}
       {r.status === "countered" && r.counter_amount_cents && (
         <section className={cn(card, "space-y-3 border-os-warn/40 p-4")}>
-          <p className="text-[15px] font-bold">{t("osmOffer", { name, amount: money(r.counter_amount_cents, r.currency, lang) })}</p>
+          <p className="text-[15px] font-bold">{t(r.counter_as_loan ? "osmLoanOffer" : "osmOffer", { name, amount: money(r.counter_amount_cents, r.currency, lang) })}</p>
+          <RepayLine amountCents={r.counter_amount_cents} interestCents={r.counter_interest_cents} currency={r.currency} />
           {r.counter_due_on && <p className="text-[13px] text-os-muted">{t("osmPayBack", { date: formatDate(r.counter_due_on, lang) })}</p>}
           {r.response_note && <p className="rounded-2xl bg-os-bg p-3 text-sm">“{r.response_note}”</p>}
           <div className="grid grid-cols-2 gap-2">
             <button type="button" disabled={busy} onClick={() => act("accept_counter")} className={btnMoney}>
-              <Check className="h-4 w-4" /> {t("osmAcceptOffer", { amount: money(r.counter_amount_cents, r.currency, lang) })}
+              <Check className="h-4 w-4" /> {r.counter_as_loan ? t("osmAcceptLoan") : t("osmAcceptOffer", { amount: money(r.counter_amount_cents, r.currency, lang) })}
             </button>
             <button type="button" disabled={busy} onClick={() => act("cancel")} className={btnGhost}>
               <X className="h-4 w-4" /> {t("osmCancelReq")}

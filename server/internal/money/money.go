@@ -139,6 +139,7 @@ type Loan struct {
 	CounterpartyName  string     `json:"counterparty_name"`
 	CounterpartyPhone *string    `json:"counterparty_phone"`
 	AmountCents       int64      `json:"amount_cents"`
+	InterestCents     int64      `json:"interest_cents"` // added once; owed = amount + interest
 	PaidCents         int64      `json:"paid_cents"`
 	OutstandingCents  int64      `json:"outstanding_cents"`
 	Currency          string     `json:"currency"`
@@ -171,6 +172,8 @@ type NewLoan struct {
 	DueOn             string `json:"due_on"`  // optional
 	Note              string `json:"note"`
 	ReminderLanguage  string `json:"reminder_language"`
+	Interest          string `json:"interest"`       // "", "percent", "fixed"
+	InterestValue     string `json:"interest_value"` // "5" (percent) or "20.00" (amount)
 }
 
 type validLoan struct {
@@ -179,6 +182,7 @@ type validLoan struct {
 	cents                                            int64
 	lentOn                                           Date
 	dueOn                                            *Date
+	interest                                         Interest
 }
 
 func (n NewLoan) validate(today time.Time) (*validLoan, error) {
@@ -232,6 +236,9 @@ func (n NewLoan) validate(today time.Time) (*validLoan, error) {
 		v.dueOn = &d
 	}
 	if v.note, err = cleanText(n.Note, 500, "Note"); err != nil {
+		return nil, err
+	}
+	if v.interest, err = ParseInterest(n.Interest, n.InterestValue); err != nil {
 		return nil, err
 	}
 	v.lang = n.ReminderLanguage

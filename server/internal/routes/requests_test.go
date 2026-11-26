@@ -162,3 +162,91 @@ func TestMoneyRequests(t *testing.T) {
 		t.Fatalf("bad token: %d", st)
 	}
 }
+
+func TestRequestInterest(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	body := fmt.Sprintf(`{"lang":"en","subscription":{"endpoint":%q,"keys":{"p256dh":"BNcR","auth":"tBHI"}}}`, "https://push.example/alice")
+	if st, _ := req(t, app, "POST", "/api/push/subscribe", "alice", body); st != 200 {
+		t.Fatalf("subscribe: %d", st)
+	}
+	loans := func() []any {
+		_, l := req(t, app, "GET", "/api/money/loans", "alice", "")
+		return l["loans"].([]any)
+	}
+
+	// A loan Alice gives with a fixed $20 interest: owed is $220; paying $200 leaves $20.
+	st, l := req(t, app, "POST", "/api/money/loans", "alice",
+		`{"owner_name":"Alice","direction":"lent","counterparty_name":"Paul","amount":"200","currency":"USD","interest":"fixed","interest_value":"20"}`)
+	if st != 201 || l["interest_cents"].(float64) != 2000 || l["outstanding_cents"].(float64) != 22000 {
+		t.Fatalf("loan with interest: %d %+v", st, l)
+	}
+	loanID := l["id"].(string)
+	if st, p := req(t, app, "POST", "/api/money/loans/"+loanID+"/payments", "alice", `{"amount":"200"}`); st != 200 || p["status"] != "open" || p["outstanding_cents"].(float64) != 2000 {
+		t.Fatalf("payment: %d %+v", st, p)
+	}
+	if st, _ := req(t, app, "POST", "/api/money/loans/"+loanID+"/payments", "alice", `{"amount":"30"}`); st != 400 {
+		t.Fatalf("overpayment accepted: %d", st)
+	}
+	for _, bad := range []string{`"interest":"percent","interest_value":"0"`, `"interest":"percent","interest_value":"101"`, `"interest":"weekly","interest_value":"5"`} {
+		if st, _ := req(t, app, "POST", "/api/money/loans", "alice", `{"owner_name":"A","direction":"lent","counterparty_name":"P","amount":"10","currency":"USD",`+bad+`}`); st != 400 {
+			t.Fatalf("bad interest %s accepted: %d", bad, st)
+		}
+	}
+
+	// Interest only on a loan request.
+	if st, _ := req(t, app, "POST", "/api/money/requests", "alice",
+		`{"kind":"owed","owner_name":"Alice","recipients":[{"name":"Bob"}],"amount":"50","currency":"USD","interest":"percent","interest_value":"5"}`); st != 400 {
+		t.Fatalf("interest on owed: %d", st)
+	}
+
+	// Alice asks Bob to borrow $500 offering 5%: $25 interest, and the loan carries it.
+	_, out := req(t, app, "POST", "/api/money/requests", "alice",
+		`{"kind":"borrow","owner_name":"Alice","recipients":[{"name":"Bob"}],"amount":"500","currency":"USD","interest":"percent","interest_value":"5"}`)
+	r := out["requests"].([]any)[0].(map[string]any)
+	if r["interest_cents"].(float64) != 2500 || r["interest"].(map[string]any)["value"].(float64) != 500 {
+		t.Fatalf("borrow with interest: %+v", r)
+	}
+	pub := "/api/public/requests/" + r["share_token"].(string)
+	if _, p := req(t, app, "GET", pub, "", ""); p["interest_cents"].(float64) != 2500 {
+		t.Fatalf("public interest: %+v", p)
+	}
+	req(t, app, "POST", pub+"/accept", "", `{}`)
+	req(t, app, "POST", pub+"/sent", "", `{"method":"Zelle"}`)
+	_, a := req(t, app, "POST", "/api/money/requests/"+r["id"].(string)+"/received", "alice", "")
+	if a["request"].(map[string]any)["loan_id"] == nil {
+		t.Fatalf("no loan: %+v", a)
+	}
+	if got := loans()[0].(map[string]any); got["interest_cents"].(float64) != 2500 || got["outstanding_cents"].(float64) != 52500 {
+		t.Fatalf("loan from borrow: %+v", got)
+	}
+
+	// Alice asks Carol for help with $300; Carol answers "yes, as a loan" with $30 interest.
+	_, out = req(t, app, "POST", "/api/money/requests", "alice",
+		`{"kind":"help","owner_name":"Alice","recipients":[{"name":"Carol"}],"amount":"300","currency":"USD"}`)
+	h := out["requests"].([]any)[0].(map[string]any)
+	hpub := "/api/public/requests/" + h["share_token"].(string)
+	if st, _ := req(t, app, "POST", hpub+"/counter", "", `{"interest":"fixed","interest_value":"30"}`); st != 400 {
+		t.Fatalf("interest on help without as_loan: %d", st)
+	}
+	st, p := req(t, app, "POST", hpub+"/counter", "", `{"as_loan":true,"interest":"fixed","interest_value":"30","note":"Happy to, as a loan"}`)
+	if st != 200 || p["status"] != "countered" || p["counter_as_loan"] != true || p["counter_amount_cents"].(float64) != 30000 || p["counter_interest_cents"].(float64) != 3000 {
+		t.Fatalf("help as loan: %d %+v", st, p)
+	}
+	pushes.waitFor(t, "Carol can lend you $300 (repay $330)")
+	st, a = req(t, app, "POST", "/api/money/requests/"+h["id"].(string)+"/accept_counter", "alice", "")
+	ar := a["request"].(map[string]any)
+	if st != 200 || ar["kind"] != "borrow" || ar["interest_cents"].(float64) != 3000 {
+		t.Fatalf("accept loan offer: %d %+v", st, a)
+	}
+	req(t, app, "POST", hpub+"/sent", "", `{}`)
+	req(t, app, "POST", "/api/money/requests/"+h["id"].(string)+"/received", "alice", "")
+	if got := loans()[0].(map[string]any); got["counterparty_name"] != "Carol" || got["outstanding_cents"].(float64) != 33000 {
+		t.Fatalf("loan from help: %+v", got)
+	}
+	// "As a loan" only answers a request for help.
+	_, out = req(t, app, "POST", "/api/money/requests", "alice", `{"kind":"owed","owner_name":"Alice","recipients":[{"name":"Dan"}],"amount":"10","currency":"USD"}`)
+	o := out["requests"].([]any)[0].(map[string]any)
+	if st, _ := req(t, app, "POST", "/api/public/requests/"+o["share_token"].(string)+"/counter", "", `{"as_loan":true}`); st != 400 {
+		t.Fatalf("owed as loan: %d", st)
+	}
+}
