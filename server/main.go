@@ -58,12 +58,26 @@ func main() {
 
 	app := fiber.New(fiber.Config{
 		// Room for attachments: up to MAX_ATTACHMENTS files of MAX_ATTACHMENT_MB, base64-encoded (+33%).
+		// Only the chat may send that much (see smallBodies).
 		BodyLimit: cfg.MaxAttachments*cfg.MaxAttachmentBytes*4/3 + 256*1024,
+		// Fly's proxy puts the visitor's address in Fly-Client-IP; trust it only
+		// from the private network, so per-visitor rate limits see real visitors.
+		TrustProxy:         true,
+		ProxyHeader:        "Fly-Client-IP",
+		TrustProxyConfig:   fiber.TrustProxyConfig{Private: true, Loopback: true},
+		EnableIPValidation: true,
+		// Slow or stuck clients can't hold connections open forever. Writes
+		// allow for slow AI answers.
+		ReadTimeout:  60 * time.Second,
+		WriteTimeout: 180 * time.Second,
+		IdleTimeout:  120 * time.Second,
 	})
 	app.Use(recover.New())
+	app.Use(securityHeaders())
 	app.Use(canonicalHost(cfg.CanonicalHost, cfg.RedirectHosts))
 	app.Use(compress.New()) // gzip/brotli: smaller responses on slow mobile networks
-	app.Use(cors.New())
+	app.Use(cors.New(cors.Config{AllowOrigins: corsOrigins(cfg)}))
+	app.Use(smallBodies(1<<20, "/api/chat"))
 
 	app.Get("/healthz", func(c fiber.Ctx) error {
 		if err := store.Ping(c.Context()); err != nil {
@@ -110,7 +124,7 @@ func main() {
 
 	// New money alerts go out as push alerts (and texts); banks sync in the background.
 	finSvc.WithNotifier(routes.FinNotifier(pushSvc, smsSvc))
-	routes.StartFinSync(ctx, finSvc, 30*time.Minute, 4*time.Hour)
+	routes.StartFinSync(ctx, finSvc, store.TryLease, 30*time.Minute, 4*time.Hour)
 
 	// "My Finances" chats see the person's banks, budgets and onSave.
 	moneyStore := money.NewStore(store.Pool())
@@ -150,6 +164,11 @@ func serveFrontend(app *fiber.App, dir string) {
 		return
 	}
 	sendIndex := func(c fiber.Ctx) error {
+		// A missing build file is a real 404 (an old app asking for a file
+		// from a previous release), not the app's page.
+		if strings.HasPrefix(c.Path(), "/assets/") {
+			return c.SendStatus(fiber.StatusNotFound)
+		}
 		c.Set(fiber.HeaderCacheControl, "no-cache")
 		return c.Status(fiber.StatusOK).SendFile(index)
 	}
@@ -172,8 +191,10 @@ func pruneCache(ctx context.Context, store *db.Store, ttl time.Duration) {
 	t := time.NewTicker(6 * time.Hour)
 	defer t.Stop()
 	for {
-		if err := store.PruneCache(ctx, ttl); err != nil && ctx.Err() == nil {
-			log.Printf("prune cache: %v", err)
+		if ok, err := store.TryLease(ctx, "prune-cache", 5*time.Hour); err == nil && ok {
+			if err := store.PruneCache(ctx, ttl); err != nil && ctx.Err() == nil {
+				log.Printf("prune cache: %v", err)
+			}
 		}
 		select {
 		case <-ctx.Done():

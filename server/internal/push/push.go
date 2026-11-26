@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ type Service struct {
 	publicKey, privateKey string
 	subject               string
 	send                  func(payload []byte, sub *webpush.Subscription, o *webpush.Options) (*http.Response, error)
+	anyPushHost           bool // tests: accept any https push address
 
 	// Phone app: platform ("ios" | "android") → sender. Returns gone=true for a dead token.
 	native map[string]func(ctx context.Context, token string, m Message) (bool, error)
@@ -94,7 +96,7 @@ func (s *Service) Subscribe(ctx context.Context, user string, sub Subscription, 
 	if !s.Enabled() {
 		return nil
 	}
-	if !strings.HasPrefix(sub.Endpoint, "https://") || len(sub.Endpoint) > 1000 ||
+	if !s.knownPushService(sub.Endpoint) || len(sub.Endpoint) > 1000 ||
 		sub.Keys.P256dh == "" || len(sub.Keys.P256dh) > 200 || sub.Keys.Auth == "" || len(sub.Keys.Auth) > 100 {
 		return ErrInvalid
 	}
@@ -260,7 +262,30 @@ func (s *Service) WithNativeSender(platform string, f func(ctx context.Context, 
 func GenerateKeys() (string, string, error) { return webpush.GenerateVAPIDKeys() }
 
 // WithSender replaces the network call (tests).
+// Browsers' push services. The server sends to whatever address a browser
+// gives, so only these are accepted (not, say, a server on our network).
+var pushHosts = []string{".googleapis.com", ".push.apple.com", ".push.services.mozilla.com", ".notify.windows.com"}
+
+func (s *Service) knownPushService(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return false
+	}
+	if s.anyPushHost {
+		return true
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, h := range pushHosts {
+		if strings.HasSuffix(host, h) {
+			return true
+		}
+	}
+	return false
+}
+
+// WithSender replaces the web push sender (tests); any https address is then accepted.
 func (s *Service) WithSender(f func(payload []byte, sub *webpush.Subscription, o *webpush.Options) (*http.Response, error)) *Service {
 	s.send = f
+	s.anyPushHost = true
 	return s
 }

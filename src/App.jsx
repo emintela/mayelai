@@ -1,47 +1,85 @@
+import { Suspense, lazy } from "react";
 import { Routes, Route, Navigate, useParams } from "react-router-dom";
 import { ThemeProvider } from "@/components/theme-provider";
 import ProtectedLayout from "@/layouts/ProtectedLayout";
-import SignInPage from "@/pages/SignInPage";
-import SignUpPage from "@/pages/SignUpPage";
-import { PrivacyPage, TermsPage } from "@/pages/LegalPage";
-import LandingPage from "@/pages/landing/LandingPage";
-import ChatPage from "@/pages/chat/ChatPage";
-import WebSearchPage from "@/pages/WebSearchPage";
-import SettingsPage from "@/pages/SettingsPage";
-import NewLoanPage from "@/pages/money/NewLoanPage";
-import LoanPage from "@/pages/money/LoanPage";
-import PublicLoanPage from "@/pages/money/PublicLoanPage";
-import CollectionsPage from "@/pages/collections/CollectionsPage";
-import NewCollectionPage from "@/pages/collections/NewCollectionPage";
-import CollectionPage from "@/pages/collections/CollectionPage";
-import PublicCollectionPage from "@/pages/collections/PublicCollectionPage";
 import OnSaveLayout from "@/onsave/OnSaveLayout";
 import Welcome from "@/onsave/Welcome";
-import Home from "@/onsave/Home";
 import Dashboard from "@/onsave/Dashboard";
-import FinPage from "@/onsave/fin/FinPage";
-import BudgetPage from "@/onsave/fin/BudgetPage";
-import AlertsPage from "@/onsave/fin/AlertsPage";
-import DebtPage from "@/onsave/fin/DebtPage";
-import InvestPage from "@/onsave/fin/InvestPage";
-import IncomePage from "@/onsave/fin/IncomePage";
-import CreditPage from "@/onsave/fin/CreditPage";
-import ScamPage from "@/onsave/fin/ScamPage";
-import LearnPage from "@/onsave/fin/LearnPage";
-import { DealsPage, RemitPage, SubscriptionsPage } from "@/onsave/fin/ToolPages";
-import Groups from "@/onsave/Groups";
-import GroupDetail from "@/onsave/GroupDetail";
-import Pay from "@/onsave/Pay";
-import Create from "@/onsave/Create";
-import Activity from "@/onsave/Activity";
-import Me from "@/onsave/Me";
-import Invite from "@/onsave/Invite";
-import FamilyMoney from "@/onsave/FamilyMoney";
-import MoneyHome from "@/onsave/money/MoneyHome";
-import MoneyFlow from "@/onsave/money/MoneyFlow";
-import RequestDetail from "@/onsave/money/RequestDetail";
-import RequestReply from "@/onsave/money/RequestReply";
-import Ask from "@/onsave/ask/Ask";
+import { Spinner } from "@/onsave/ui";
+
+// Pages load when first opened, so the first screen downloads less. After a
+// new release an open app may ask for a file that no longer exists: reload
+// once to get the new version.
+const RELOADED = "mayelai.chunkReload";
+function page(load) {
+  return lazy(() =>
+    load().then(
+      (m) => {
+        try {
+          sessionStorage.removeItem(RELOADED);
+        } catch {
+          /* ignore */
+        }
+        return m;
+      },
+      (err) => {
+        let again = false;
+        try {
+          again = !sessionStorage.getItem(RELOADED);
+          if (again) sessionStorage.setItem(RELOADED, "1");
+        } catch {
+          /* ignore */
+        }
+        if (again) {
+          window.location.reload();
+          return new Promise(() => {});
+        }
+        throw err;
+      }
+    )
+  );
+}
+const SignInPage = page(() => import("@/pages/SignInPage"));
+const SignUpPage = page(() => import("@/pages/SignUpPage"));
+const PrivacyPage = page(() => import("@/pages/LegalPage").then((m) => ({ default: m.PrivacyPage })));
+const TermsPage = page(() => import("@/pages/LegalPage").then((m) => ({ default: m.TermsPage })));
+const LandingPage = page(() => import("@/pages/landing/LandingPage"));
+const ChatPage = page(() => import("@/pages/chat/ChatPage"));
+const WebSearchPage = page(() => import("@/pages/WebSearchPage"));
+const SettingsPage = page(() => import("@/pages/SettingsPage"));
+const NewLoanPage = page(() => import("@/pages/money/NewLoanPage"));
+const LoanPage = page(() => import("@/pages/money/LoanPage"));
+const PublicLoanPage = page(() => import("@/pages/money/PublicLoanPage"));
+const CollectionsPage = page(() => import("@/pages/collections/CollectionsPage"));
+const NewCollectionPage = page(() => import("@/pages/collections/NewCollectionPage"));
+const CollectionPage = page(() => import("@/pages/collections/CollectionPage"));
+const PublicCollectionPage = page(() => import("@/pages/collections/PublicCollectionPage"));
+const Home = page(() => import("@/onsave/Home"));
+const FinPage = page(() => import("@/onsave/fin/FinPage"));
+const BudgetPage = page(() => import("@/onsave/fin/BudgetPage"));
+const AlertsPage = page(() => import("@/onsave/fin/AlertsPage"));
+const DebtPage = page(() => import("@/onsave/fin/DebtPage"));
+const InvestPage = page(() => import("@/onsave/fin/InvestPage"));
+const IncomePage = page(() => import("@/onsave/fin/IncomePage"));
+const CreditPage = page(() => import("@/onsave/fin/CreditPage"));
+const ScamPage = page(() => import("@/onsave/fin/ScamPage"));
+const LearnPage = page(() => import("@/onsave/fin/LearnPage"));
+const DealsPage = page(() => import("@/onsave/fin/ToolPages").then((m) => ({ default: m.DealsPage })));
+const RemitPage = page(() => import("@/onsave/fin/ToolPages").then((m) => ({ default: m.RemitPage })));
+const SubscriptionsPage = page(() => import("@/onsave/fin/ToolPages").then((m) => ({ default: m.SubscriptionsPage })));
+const Groups = page(() => import("@/onsave/Groups"));
+const GroupDetail = page(() => import("@/onsave/GroupDetail"));
+const Pay = page(() => import("@/onsave/Pay"));
+const Create = page(() => import("@/onsave/Create"));
+const Activity = page(() => import("@/onsave/Activity"));
+const Me = page(() => import("@/onsave/Me"));
+const Invite = page(() => import("@/onsave/Invite"));
+const FamilyMoney = page(() => import("@/onsave/FamilyMoney"));
+const MoneyHome = page(() => import("@/onsave/money/MoneyHome"));
+const MoneyFlow = page(() => import("@/onsave/money/MoneyFlow"));
+const RequestDetail = page(() => import("@/onsave/money/RequestDetail"));
+const RequestReply = page(() => import("@/onsave/money/RequestReply"));
+const Ask = page(() => import("@/onsave/ask/Ask"));
 
 // Old Likelemba addresses now open in onSave.
 function OldGroup() {
@@ -58,6 +96,7 @@ function MovedToOnSave({ base }) {
 function App() {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+      <Suspense fallback={<Spinner />}>
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/sign-in/*" element={<SignInPage />} />
@@ -121,6 +160,7 @@ function App() {
           <Route path="/settings" element={<SettingsPage />} />
         </Route>
       </Routes>
+      </Suspense>
     </ThemeProvider>
   );
 }

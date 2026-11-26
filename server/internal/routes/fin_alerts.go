@@ -113,9 +113,12 @@ const (
 	InactiveGrace     = 15 * 24 * time.Hour
 )
 
+// Lease lets one server at a time run a background job (see db.Store.TryLease).
+type Lease func(ctx context.Context, name string, ttl time.Duration) (bool, error)
+
 // StartFinSync refreshes banks in the background every interval, so alerts
-// arrive even when nobody opens the app.
-func StartFinSync(ctx context.Context, f *fin.Service, every, olderThan time.Duration) {
+// arrive even when nobody opens the app. With several servers, one runs it.
+func StartFinSync(ctx context.Context, f *fin.Service, lease Lease, every, olderThan time.Duration) {
 	if !f.Enabled() {
 		return
 	}
@@ -127,7 +130,10 @@ func StartFinSync(ctx context.Context, f *fin.Service, every, olderThan time.Dur
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				c, cancel := context.WithTimeout(ctx, every)
+				if ok, err := lease(ctx, "fin-sync", every-time.Minute); err != nil || !ok {
+					continue
+				}
+				c, cancel := context.WithTimeout(ctx, every-time.Minute)
 				f.SyncAll(c, olderThan)
 				f.PruneInactive(c, InactiveWarnAfter, InactiveGrace)
 				cancel()

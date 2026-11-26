@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { SignedIn, SignedOut } from "@clerk/clerk-react";
 import { BarChart3, ChevronRight, HandCoins, Home, MessageCircle, Plus, User, Users, X } from "lucide-react";
@@ -172,7 +172,13 @@ function Shell() {
   return (
     <div className="onsave min-h-dvh">
       <div className={cn("mx-auto flex min-h-dvh max-w-lg flex-col px-5", tabs ? "pb-32" : "pb-8")} style={{ paddingTop: "max(env(safe-area-inset-top), 20px)" }}>
-        {ready ? <Outlet /> : <Spinner />}
+        {ready ? (
+          <Suspense fallback={<Spinner />}>
+            <Outlet />
+          </Suspense>
+        ) : (
+          <Spinner />
+        )}
       </div>
       {tabs && <TabBar />}
     </div>

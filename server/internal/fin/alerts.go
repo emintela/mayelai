@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -268,10 +269,24 @@ func (s *Service) SyncAll(ctx context.Context, olderThan time.Duration) {
 		log.Printf("[FIN] sync all: %v", err)
 		return
 	}
+	// A few at a time, so many people's banks fit in one run.
+	work := make(chan string)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for u := range work {
+				_ = s.Refresh(ctx, u, olderThan)
+			}
+		}()
+	}
 	for _, u := range users {
 		if ctx.Err() != nil {
-			return
+			break
 		}
-		_ = s.Refresh(ctx, u, olderThan)
+		work <- u
 	}
+	close(work)
+	wg.Wait()
 }

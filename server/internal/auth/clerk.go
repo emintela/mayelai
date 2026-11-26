@@ -17,8 +17,9 @@ const userIDKey = "clerkUserID"
 
 // Clerk is a non-blocking middleware, like clerkMiddleware() from
 // @clerk/express: if the request carries a valid Clerk session token
-// (Authorization: Bearer <token> or the __session cookie), the user ID is
-// stored on the context. Use Require to reject unauthenticated requests.
+// (Authorization: Bearer <token>), the user ID is stored on the context. Use
+// Require to reject unauthenticated requests. Cookies are not accepted, so
+// another site can't make a signed-in request on someone's behalf (CSRF).
 //
 // If authorizedParties is non-empty, the token's azp claim (the origin the
 // token was issued to, e.g. https://mayelai.com) must be one of them.
@@ -30,11 +31,8 @@ func Clerk(authorizedParties []string) fiber.Handler {
 		}
 	}
 	return func(c fiber.Ctx) error {
-		token := strings.TrimPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
-		if token == "" {
-			token = c.Cookies("__session")
-		}
-		if token != "" {
+		token, ok := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
+		if ok && token != "" {
 			p := params
 			p.Token = token
 			p.JWK = keys.get(c.Context(), token)

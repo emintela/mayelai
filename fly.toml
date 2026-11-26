@@ -13,9 +13,16 @@ primary_region = "fra" # same region as the Neon database (aws-eu-central-1)
 [http_service]
   internal_port = 8080
   force_https = true
+  # One server always on (no cold start for the first visitor); extra servers
+  # start under load and stop when it's quiet.
   auto_stop_machines = "stop"
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 200
+    hard_limit = 250
 
   [[http_service.checks]]
     grace_period = "10s"
@@ -26,4 +33,4 @@ primary_region = "fra" # same region as the Neon database (aws-eu-central-1)
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "256mb"
+  memory = "512mb"
