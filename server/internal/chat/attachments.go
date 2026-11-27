@@ -251,8 +251,23 @@ func utf8Text(data []byte) (string, error) {
 	return string(data), nil
 }
 
+// Limits for reading a spreadsheet: the chat only keeps the first part of
+// an attachment anyway, so there's no need to read a huge sheet to the end.
+const (
+	xlsxMaxRows  = 5000
+	xlsxMaxCols  = 200
+	xlsxMaxChars = 200_000
+)
+
 // xlsxToCSV converts every sheet to CSV, each under a "## Sheet: name" header.
-func xlsxToCSV(data []byte) (string, error) {
+// It reads row by row and stops at the limits above. A malformed file that
+// makes the reader panic becomes an error, not a crashed request.
+func xlsxToCSV(data []byte) (out string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out, err = "", fmt.Errorf("unreadable spreadsheet")
+		}
+	}()
 	// Cap decompressed size so a tiny "zip bomb" file can't exhaust memory.
 	f, err := excelize.OpenReader(bytes.NewReader(data), excelize.Options{UnzipSizeLimit: 64 << 20, UnzipXMLSizeLimit: 32 << 20})
 	if err != nil {
@@ -261,20 +276,36 @@ func xlsxToCSV(data []byte) (string, error) {
 	defer f.Close()
 	var b strings.Builder
 	for _, sheet := range f.GetSheetList() {
-		rows, err := f.GetRows(sheet)
+		if b.Len() >= xlsxMaxChars {
+			break
+		}
+		rows, err := f.Rows(sheet)
 		if err != nil {
 			return "", err
 		}
-		if len(rows) == 0 {
-			continue
-		}
-		fmt.Fprintf(&b, "## Sheet: %s\n", sheet)
+		header := false
 		w := csv.NewWriter(&b)
-		for _, row := range rows {
+		for n := 0; n < xlsxMaxRows && b.Len() < xlsxMaxChars && rows.Next(); n++ {
+			row, err := rows.Columns()
+			if err != nil {
+				_ = rows.Close()
+				return "", err
+			}
+			if len(row) > xlsxMaxCols {
+				row = row[:xlsxMaxCols]
+			}
+			if !header {
+				w.Flush()
+				fmt.Fprintf(&b, "## Sheet: %s\n", sheet)
+				header = true
+			}
 			_ = w.Write(row)
+			w.Flush()
 		}
-		w.Flush()
-		b.WriteString("\n")
+		_ = rows.Close()
+		if header {
+			b.WriteString("\n")
+		}
 	}
 	return strings.TrimSpace(b.String()), nil
 }

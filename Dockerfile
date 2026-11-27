@@ -17,7 +17,7 @@ ENV VITE_CLERK_PUBLISHABLE_KEY=$VITE_CLERK_PUBLISHABLE_KEY
 RUN npm run build
 
 # --- 2. Backend ---
-FROM golang:1.26-alpine AS api
+FROM golang:1.27.4-alpine AS api
 WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download

@@ -1,9 +1,11 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -95,3 +97,25 @@ func TestBuildPromptWithImage(t *testing.T) {
 }
 
 var testConv = db.Conversation{}
+
+func TestXlsxLimits(t *testing.T) {
+	f := excelize.NewFile()
+	for i := 1; i <= 6000; i++ {
+		_ = f.SetCellValue("Sheet1", fmt.Sprintf("A%d", i), i)
+	}
+	var buf bytes.Buffer
+	if err := f.Write(&buf); err != nil {
+		t.Fatal(err)
+	}
+	out, err := xlsxToCSV(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(out, "\n")
+	if lines[0] != "## Sheet: Sheet1" || len(lines) != xlsxMaxRows+1 || lines[len(lines)-1] != "5000" {
+		t.Fatalf("rows: %d, first %q, last %q", len(lines), lines[0], lines[len(lines)-1])
+	}
+	if _, err := xlsxToCSV([]byte("PK\x03\x04 not really a spreadsheet")); err == nil {
+		t.Fatal("garbage accepted")
+	}
+}
