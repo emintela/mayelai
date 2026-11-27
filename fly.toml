@@ -1,6 +1,6 @@
 # Fly.io config. Secrets (API keys, DATABASE_URL) are set with `fly secrets set`, never here.
 app = "mayelai"
-primary_region = "fra" # same region as the Neon database (aws-eu-central-1)
+primary_region = "iad" # Ashburn, Virginia: same area as the Neon database (aws-us-east-1)
 
 # Non-secret settings. www, .app and .org redirect to the main domain.
 [env]
