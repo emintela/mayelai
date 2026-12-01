@@ -75,6 +75,7 @@ func Register(app *fiber.App, d Deps) {
 	registerFin(api, d)
 	registerSMS(api, d)
 	registerWorld(api, d)
+	registerRemit(api, d)
 	api.Get("/billing", getBilling(d))
 	api.Post("/billing/checkout", startCheckout(d.Billing))
 	api.Post("/billing/portal", openPortal(d.Billing))

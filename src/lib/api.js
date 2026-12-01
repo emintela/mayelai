@@ -120,6 +120,8 @@ export function useApi() {
       finCreditScore: (score, on, today) => request("post", "/api/fin/credit/scores", { data: { score, on }, params: { today } }),
       finCreditScoreDelete: (id) => request("delete", `/api/fin/credit/scores/${id}`),
       finScamCheck: (today) => request("get", "/api/fin/scam-check", { params: { today } }),
+      remitProviders: () => request("get", "/api/remit/providers"),
+      remitClick: (provider, country) => request("post", "/api/remit/click", { data: { provider, country } }),
       worldCountries: () => request("get", "/api/world/countries"),
       worldCountry: (code) => request("get", `/api/world/countries/${encodeURIComponent(code)}`),
       finTips: (today) => request("get", "/api/fin/tips", { params: { today } }),

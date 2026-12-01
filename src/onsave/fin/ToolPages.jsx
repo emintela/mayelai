@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { CheckCircle2, ChevronLeft, Clock, Lightbulb, Loader2, Sparkles } from "lucide-react";
+import { CheckCircle2, ChevronLeft, Clock, ExternalLink, Lightbulb, Loader2, Sparkles } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { todayISO } from "@/lib/money";
@@ -294,6 +294,168 @@ export function SubscriptionsPage() {
 
 // ---------- sending money home ----------
 
+// ---------- send money home: compare quotes, open a service ----------
+
+const num = (v) => parseFloat(String(v || "").replace(",", ".")) || 0;
+
+// What each app quoted, worked out against the real rate: what the family
+// gets, and the full cost (fee + what is hidden in a worse rate).
+function QuoteCompare({ data, providers }) {
+  const t = useT();
+  const lang = useLang();
+  const local = data?.currency || "";
+  const [amount, setAmount] = useState("200");
+  const [payout, setPayout] = useState("local"); // local currency or USD (common in DR Congo)
+  const [rows, setRows] = useState([
+    { id: 1, provider: providers[0]?.id || "", fee: "", rate: "" },
+    { id: 2, provider: providers[1]?.id || "", fee: "", rate: "" },
+  ]);
+  const cur = payout === "usd" ? "USD" : local;
+  const mid = payout === "usd" ? 1 : data?.usd_rate || 0;
+  const send = num(amount);
+  const set = (id, k, v) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, [k]: v } : r)));
+  const results = rows.map((r) => {
+    const rate = payout === "usd" && !r.rate ? 1 : num(r.rate);
+    const fee = num(r.fee);
+    if (!send || !rate) return { ...r, ok: false };
+    const gets = send * rate;
+    const hidden = mid ? Math.max(0, (send * (mid - rate)) / mid) : 0;
+    const cost = fee + hidden;
+    return { ...r, ok: true, gets, hidden, cost, pct: (cost / send) * 100 };
+  });
+  const done = results.filter((r) => r.ok);
+  const best = done.length > 1 ? done.reduce((a, b) => (b.cost < a.cost ? b : a)) : null;
+  const name = (id) => providers.find((p) => p.id === id)?.name || id;
+  const fmtLocal = (v) => `${fmtNum(v, lang, v > 1000 ? 0 : 2)} ${cur}`;
+
+  return (
+    <section className={cn(card, "space-y-3 p-4")}>
+      <div>
+        <h2 className="text-[15px] font-bold">{t("remCmp")}</h2>
+        <p className="mt-0.5 text-[12.5px] leading-snug text-os-muted">{t("remCmpBody")}</p>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-[12px] font-semibold text-os-muted">
+          {t("remCmpSend")}
+          <input
+            id="remit-amount"
+            inputMode="decimal"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value.replace(/[^0-9.,]/g, "").slice(0, 9))}
+            className="mt-1 h-11 w-full rounded-full border border-os-line bg-os-bg px-4 text-base font-semibold text-os-ink outline-none focus:border-os-brand"
+          />
+        </label>
+        <label className="text-[12px] font-semibold text-os-muted">
+          {t("remCmpPayout")}
+          <select
+            id="remit-payout"
+            value={payout}
+            onChange={(e) => setPayout(e.target.value)}
+            className="mt-1 h-11 w-full rounded-full border border-os-line bg-os-bg px-3 text-base font-semibold text-os-ink outline-none focus:border-os-brand"
+          >
+            {local && local !== "USD" && <option value="local">{local}</option>}
+            <option value="usd">USD</option>
+          </select>
+        </label>
+      </div>
+      {payout === "local" && !mid && <p className="text-[12.5px] text-os-warn">{t("remCmpNoRate")}</p>}
+      <ul className="space-y-2">
+        {results.map((r) => (
+          <li key={r.id} className={cn("rounded-2xl border p-3", best?.id === r.id ? "border-os-money bg-os-money-soft" : "border-os-line bg-os-bg")}>
+            <div className="flex items-center gap-2">
+              <select
+                aria-label={t("remCmpService")}
+                value={r.provider}
+                onChange={(e) => set(r.id, "provider", e.target.value)}
+                className="h-9 min-w-0 flex-1 rounded-full border border-os-line bg-os-card px-3 text-[14px] font-semibold"
+              >
+                {providers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              {best?.id === r.id && <span className="rounded-full bg-os-money px-2.5 py-1 text-[12px] font-bold text-white">{t("remCmpBest")}</span>}
+              {rows.length > 1 && (
+                <button type="button" onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))} className="px-1 text-[12px] font-semibold text-os-muted">
+                  {t("remCmpRemove")}
+                </button>
+              )}
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <input
+                aria-label={`${name(r.provider)} ${t("remCmpFee")}`}
+                inputMode="decimal"
+                value={r.fee}
+                placeholder={t("remCmpFee")}
+                onChange={(e) => set(r.id, "fee", e.target.value.replace(/[^0-9.,]/g, "").slice(0, 7))}
+                className="h-10 rounded-full border border-os-line bg-os-card px-3.5 text-base outline-none focus:border-os-brand"
+              />
+              <input
+                aria-label={`${name(r.provider)} ${t("remCmpRate")}`}
+                inputMode="decimal"
+                value={r.rate}
+                placeholder={payout === "usd" ? "1" : t("remCmpRate")}
+                onChange={(e) => set(r.id, "rate", e.target.value.replace(/[^0-9.,]/g, "").slice(0, 10))}
+                className="h-10 rounded-full border border-os-line bg-os-card px-3.5 text-base outline-none focus:border-os-brand"
+              />
+            </div>
+            {r.ok && (
+              <div className="mt-2 text-[13px] leading-snug">
+                <p className="font-bold">{t("remCmpGets", { amount: fmtLocal(r.gets) })}</p>
+                <p className="text-os-muted">
+                  {t("remCmpCost", { amount: money(Math.round(r.cost * 100), "USD", lang), pct: fmtNum(r.pct, lang, 1) })}
+                  {r.hidden >= 0.01 && ` · ${t("remCmpHidden", { amount: money(Math.round(r.hidden * 100), "USD", lang) })}`}
+                </p>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {rows.length < 5 && (
+        <button
+          type="button"
+          onClick={() => setRows((rs) => [...rs, { id: Math.max(...rs.map((x) => x.id)) + 1, provider: providers[rs.length]?.id || providers[0]?.id || "", fee: "", rate: "" }])}
+          className="h-10 w-full rounded-full border border-dashed border-os-line text-[13.5px] font-semibold text-os-brand"
+        >
+          + {t("remCmpAdd")}
+        </button>
+      )}
+    </section>
+  );
+}
+
+// The services, each opening its own app or site; the click is counted so
+// partners can see where people send.
+function SendWith({ providers, country, name }) {
+  const t = useT();
+  const api = useApi();
+  const referral = providers.some((p) => p.referral);
+  return (
+    <section className={cn(card, "p-4")}>
+      <h2 className="text-[15px] font-bold">{t("remSendWith")}</h2>
+      <p className="mt-0.5 text-[12.5px] text-os-muted">{t("remSendWithBody", { country: name })}</p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        {providers.map((p) => (
+          <a
+            key={p.id}
+            href={p.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => api.remitClick(p.id, country).catch(() => {})}
+            className="flex h-11 items-center justify-between gap-2 rounded-2xl border border-os-line bg-os-bg px-3.5 text-[14px] font-semibold hover:border-os-brand/40"
+          >
+            <span className="truncate">{p.name}</span>
+            <ExternalLink className="h-4 w-4 shrink-0 text-os-muted" aria-hidden="true" />
+          </a>
+        ))}
+      </div>
+      {referral && <p className="mt-3 text-[11.5px] leading-snug text-os-muted">{t("remReferral")}</p>}
+      <p className="mt-2 text-[12px] font-semibold text-os-brand">{t("remSoon")}</p>
+    </section>
+  );
+}
+
 export function RemitPage() {
   const t = useT();
   const lang = useLang();
@@ -302,6 +464,14 @@ export function RemitPage() {
   const sent = useSentHome();
   const meta = list.find((c) => c.code === code);
   const name = countryName(meta, lang) || code;
+  const api = useApi();
+  const [providers, setProviders] = useState([]);
+  useEffect(() => {
+    api
+      .remitProviders()
+      .then((d) => setProviders(d.providers || []))
+      .catch(() => {});
+  }, [api]);
 
   return (
     <div className="space-y-4 pt-2">
@@ -323,6 +493,9 @@ export function RemitPage() {
           <p className="mt-1 text-[14px]">{t("remRateNone")}</p>
         )}
       </section>
+
+      {providers.length > 0 && !loading && <QuoteCompare key={`${code}-${data?.currency}`} data={data} providers={providers} />}
+      {providers.length > 0 && <SendWith providers={providers} country={code} name={name} />}
 
       <section className={cn(card, "p-4")}>
         <h2 className="text-[15px] font-bold">{t("remCheck")}</h2>
