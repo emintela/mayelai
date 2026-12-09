@@ -63,7 +63,7 @@ func (s *Store) MyGroups(ctx context.Context, user string) ([]MyGroup, error) {
 		var start *time.Time
 		var owner bool
 		if err := rows.Scan(&g.ID, &g.OwnerName, &g.Name, &g.Rules, &g.Currency, &g.AmountCents, &g.Frequency, &g.Status,
-			&start, &g.ShareToken, &g.CreatedAt, &owner); err != nil {
+			&start, &g.ShareToken, &g.CreatedAt, &g.FriendsCanSee, &owner); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -93,7 +93,7 @@ func (s *Store) MyGroup(ctx context.Context, user string, id uuid.UUID) (*MyGrou
 	var g Group
 	var start *time.Time
 	err := row.Scan(&g.ID, &g.OwnerName, &g.Name, &g.Rules, &g.Currency, &g.AmountCents, &g.Frequency, &g.Status,
-		&start, &g.ShareToken, &g.CreatedAt, &owner)
+		&start, &g.ShareToken, &g.CreatedAt, &g.FriendsCanSee, &owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

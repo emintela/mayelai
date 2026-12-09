@@ -138,6 +138,23 @@ function Forming({ g, act, created }) {
           <ShareButtons text={invite} />
         </section>
       )}
+      {organizer && (
+        <label className={cn(card, "flex cursor-pointer items-start gap-3 p-4")}>
+          <input
+            type="checkbox"
+            checked={g.friends_can_see !== false}
+            onChange={(e) => {
+              const on = e.target.checked;
+              act(() => api.updateGroup(g.id, { friends_can_see: on }));
+            }}
+            className="mt-0.5 h-5 w-5 accent-[#5a3fd4]"
+          />
+          <span>
+            <span className="block text-[15px] font-semibold">{t("svFriendsSee")}</span>
+            <span className="block text-[13px] text-os-muted">{t("svFriendsSeeBody")}</span>
+          </span>
+        </label>
+      )}
       {!organizer && <p className={cn(card, "p-4 text-sm text-os-muted")}>{t("osWaitingStart", { owner: g.owner_name || t("osOrganizer") })}</p>}
 
       <section className={cn(card, "space-y-3 p-4")}>

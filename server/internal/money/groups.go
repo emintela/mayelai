@@ -63,8 +63,10 @@ type Group struct {
 	PotCents     int64     `json:"pot_cents"`     // amount × members
 	CurrentRound int       `json:"current_round"` // first round not paid out (0 while forming)
 	CreatedAt    time.Time `json:"created_at"`
-	Members      []Member  `json:"members"`
-	Rounds       []Round   `json:"rounds"`
+	// Friends of the organizer see it under "Friends' groups" while it's getting ready.
+	FriendsCanSee bool     `json:"friends_can_see"`
+	Members       []Member `json:"members"`
+	Rounds        []Round  `json:"rounds"`
 }
 
 type NewGroup struct {
@@ -76,14 +78,17 @@ type NewGroup struct {
 	Frequency string `json:"frequency"`
 	// The organizer usually takes part too: add them as the first member.
 	IncludeMe bool `json:"include_me"`
+	// Friends see it under "Friends' groups" while it's getting ready (default yes).
+	FriendsCanSee *bool `json:"friends_can_see"`
 }
 
 type GroupPatch struct {
-	Name      *string `json:"name"`
-	Rules     *string `json:"rules"`
-	Amount    *string `json:"amount"`    // forming only
-	Currency  *string `json:"currency"`  // forming only
-	Frequency *string `json:"frequency"` // forming only
+	Name          *string `json:"name"`
+	Rules         *string `json:"rules"`
+	Amount        *string `json:"amount"`    // forming only
+	Currency      *string `json:"currency"`  // forming only
+	Frequency     *string `json:"frequency"` // forming only
+	FriendsCanSee *bool   `json:"friends_can_see"`
 }
 
 // RoundDate returns the date of round n (1-based): start + (n-1) periods.
@@ -109,13 +114,13 @@ func newMemberToken() string { return newToken() }
 // ---------- store: organizer ----------
 
 const groupCols = `g.id, g.owner_name, g.name, g.rules, g.currency, g.amount_cents, g.frequency, g.status,
-	g.start_date, g.share_token, g.created_at`
+	g.start_date, g.share_token, g.created_at, g.friends_can_see`
 
 func scanGroup(row pgx.Row) (*Group, error) {
 	var g Group
 	var start *time.Time
 	err := row.Scan(&g.ID, &g.OwnerName, &g.Name, &g.Rules, &g.Currency, &g.AmountCents, &g.Frequency, &g.Status,
-		&start, &g.ShareToken, &g.CreatedAt)
+		&start, &g.ShareToken, &g.CreatedAt, &g.FriendsCanSee)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -322,9 +327,10 @@ func (s *Store) CreateGroup(ctx context.Context, owner string, n NewGroup, maxAc
 		}
 	}
 	var id uuid.UUID
-	if err := tx.QueryRow(ctx, `INSERT INTO money_groups (owner_id, owner_name, name, rules, currency, amount_cents, frequency, share_token)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-		owner, ownerName, name, rules, currency, cents, frequency, newToken()).Scan(&id); err != nil {
+	friends := n.FriendsCanSee == nil || *n.FriendsCanSee
+	if err := tx.QueryRow(ctx, `INSERT INTO money_groups (owner_id, owner_name, name, rules, currency, amount_cents, frequency, share_token, friends_can_see)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		owner, ownerName, name, rules, currency, cents, frequency, newToken(), friends).Scan(&id); err != nil {
 		return nil, err
 	}
 	if n.IncludeMe {
@@ -350,7 +356,10 @@ func (s *Store) UpdateGroup(ctx context.Context, owner string, id uuid.UUID, p G
 	if (p.Amount != nil || p.Currency != nil || p.Frequency != nil) && g.Status != "forming" {
 		return nil, invalid("The amount, currency and frequency can't change after the group has started.")
 	}
-	name, rules, cur, freq, cents := g.Name, g.Rules, g.Currency, g.Frequency, g.AmountCents
+	name, rules, cur, freq, cents, friends := g.Name, g.Rules, g.Currency, g.Frequency, g.AmountCents, g.FriendsCanSee
+	if p.FriendsCanSee != nil {
+		friends = *p.FriendsCanSee
+	}
 	if p.Name != nil {
 		if name, err = cleanText(*p.Name, 120, "Group name"); err != nil {
 			return nil, err
@@ -382,7 +391,7 @@ func (s *Store) UpdateGroup(ctx context.Context, owner string, id uuid.UUID, p G
 		}
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE money_groups SET name = $3, rules = $4, currency = $5, frequency = $6,
-		amount_cents = $7, updated_at = now() WHERE id = $1 AND owner_id = $2`, id, owner, name, rules, cur, freq, cents); err != nil {
+		amount_cents = $7, friends_can_see = $8, updated_at = now() WHERE id = $1 AND owner_id = $2`, id, owner, name, rules, cur, freq, cents, friends); err != nil {
 		return nil, err
 	}
 	return s.GetGroup(ctx, owner, id)

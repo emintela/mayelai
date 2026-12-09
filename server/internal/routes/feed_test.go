@@ -513,11 +513,29 @@ func TestFriendGroups(t *testing.T) {
 	if len(list("bob")) != 0 {
 		t.Fatal("joined group still listed")
 	}
+	// The organizer can hide a group from friends, at creation or later.
+	_, g4 := req(t, app, "POST", "/api/money/groups", "alice", `{"owner_name":"Alice","name":"Secret","rules":"","currency":"USD","amount":"20","frequency":"monthly","include_me":true,"friends_can_see":false}`)
+	if g4["friends_can_see"] != false || len(list("bob")) != 0 {
+		t.Fatalf("hidden at creation: %+v / %+v", g4["friends_can_see"], list("bob"))
+	}
+	if st, p := req(t, app, "PATCH", "/api/money/groups/"+g4["id"].(string), "alice", `{"friends_can_see":true}`); st != 200 || p["friends_can_see"] != true {
+		t.Fatalf("show to friends: %d %+v", st, p)
+	}
+	if l := list("bob"); len(l) != 1 || l[0].(map[string]any)["name"] != "Secret" {
+		t.Fatalf("shown after switch: %+v", l)
+	}
+	req(t, app, "PATCH", "/api/money/groups/"+g4["id"].(string), "alice", `{"friends_can_see":false}`)
+	if st, _ := req(t, app, "PATCH", "/api/money/groups/"+g4["id"].(string), "bob", `{"friends_can_see":true}`); st != 404 {
+		t.Fatalf("bob changed alice's group: %d", st)
+	}
+	if len(list("bob")) != 0 {
+		t.Fatal("hidden group listed")
+	}
+
 	// Organizers who chose "Only me" aren't listed.
-	_, g3 := req(t, app, "POST", "/api/money/groups", "alice", `{"owner_name":"Alice","name":"Voyage","rules":"","currency":"USD","amount":"20","frequency":"monthly","include_me":true}`)
-	_ = g3
+	req(t, app, "POST", "/api/money/groups", "alice", `{"owner_name":"Alice","name":"Voyage","rules":"","currency":"USD","amount":"20","frequency":"monthly","include_me":true}`)
 	if len(list("bob")) != 1 {
-		t.Fatal("third group not listed")
+		t.Fatal("new group not listed")
 	}
 	req(t, app, "PUT", "/api/onsave/feed/settings", "alice", `{"visibility":"private","show_amounts":false}`)
 	if len(list("bob")) != 0 {

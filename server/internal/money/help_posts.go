@@ -304,14 +304,15 @@ type FriendGroup struct {
 }
 
 // FriendGroups lists groups getting ready that the person's friends organize
-// and the person isn't in. Organizers who chose "Only me" are left out.
+// and the person isn't in. Left out: groups whose organizer turned off
+// "friends can see it", and organizers who chose "Only me".
 func (s *Store) FriendGroups(ctx context.Context, user string) ([]FriendGroup, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH `+feedConnections+`
 		SELECT g.id, g.name, g.owner_name, g.amount_cents, g.currency, g.frequency,
 			(SELECT count(*) FROM money_group_members m WHERE m.group_id = g.id), g.share_token, g.created_at, g.owner_id
 		FROM money_groups g
-		WHERE g.status = 'forming' AND g.owner_id <> $1 AND g.owner_id IN (SELECT uid FROM conn)
+		WHERE g.status = 'forming' AND g.friends_can_see AND g.owner_id <> $1 AND g.owner_id IN (SELECT uid FROM conn)
 			AND NOT `+myGroupWhere+`
 		ORDER BY g.created_at DESC LIMIT 30`, user)
 	if err != nil {

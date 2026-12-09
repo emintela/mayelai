@@ -44,6 +44,7 @@ export default function Create() {
     frequency: "monthly",
     owner_name: read("mayelai.ownerName") || user?.fullName || user?.firstName || "",
     include_me: true,
+    friends_can_see: true,
   }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -220,6 +221,13 @@ export default function Create() {
             <span>
               <span className="block text-[15px] font-semibold">{t("osIncludeMe")}</span>
               <span className="block text-[13px] text-os-muted">{t("osIncludeMeBody")}</span>
+            </span>
+          </label>
+          <label className={cn(card, "flex cursor-pointer items-start gap-3 rounded-2xl p-4")}>
+            <input type="checkbox" checked={form.friends_can_see} onChange={(e) => set("friends_can_see", e.target.checked)} className="mt-0.5 h-5 w-5 accent-[#5a3fd4]" />
+            <span>
+              <span className="block text-[15px] font-semibold">{t("svFriendsSee")}</span>
+              <span className="block text-[13px] text-os-muted">{t("svFriendsSeeBody")}</span>
             </span>
           </label>
         </>
