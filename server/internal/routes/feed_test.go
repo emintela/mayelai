@@ -1017,3 +1017,57 @@ func TestChatReactions(t *testing.T) {
 		t.Fatalf("outsider: %d", st)
 	}
 }
+
+func TestChatReplies(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob", "carol")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	id, token := g["id"].(string), g["share_token"].(string)
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	req(t, app, "POST", "/api/onsave/join/"+token, "carol", `{"name":"Carol","phone":""}`)
+	chat := "/api/onsave/groups/" + id + "/messages"
+	_, orig := req(t, app, "POST", chat, "bob", `{"body":"Qui paie en premier?"}`)
+	oid := orig["id"].(string)
+
+	// Bob mutes; Carol replies to him: he's still told, once, as a reply (even if she also mentions him).
+	req(t, app, "PUT", "/api/onsave/groups/"+id+"/chat-mute", "bob", `{"muted":true}`)
+	st, r := req(t, app, "POST", chat, "carol", `{"body":"@Bob c'est Eddy, tour 1","reply_to":"`+oid+`"}`)
+	if st != 201 || r["reply_to"].(map[string]any)["author_name"] != "Bob" || r["reply_to"].(map[string]any)["body"] != "Qui paie en premier?" {
+		t.Fatalf("reply: %d %+v", st, r)
+	}
+	if m := pushes.waitFor(t, "Carol replied to you in Likelemba ya ba Ndeko"); m.Body != "@Bob c'est Eddy, tour 1" {
+		t.Fatalf("reply alert: %+v", m)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if countTitles(pushes, "replied to you") != 1 || countTitles(pushes, "mentioned you") != 0 {
+		t.Fatalf("alerts: %+v", pushes.all())
+	}
+	// The list shows the quote; replying to yourself doesn't alert anyone as a reply.
+	_, page := req(t, app, "GET", chat, "alice", "")
+	msgs := page["messages"].([]any)
+	if q := msgs[len(msgs)-1].(map[string]any)["reply_to"]; q == nil || q.(map[string]any)["id"] != oid {
+		t.Fatalf("quote in list: %+v", msgs)
+	}
+	req(t, app, "POST", chat, "bob", `{"body":"Merci","reply_to":"`+oid+`"}`)
+	time.Sleep(150 * time.Millisecond)
+	if countTitles(pushes, "replied to you") != 1 {
+		t.Fatal("self-reply alerted")
+	}
+	// Replying to a deleted message, or one from another group, is refused.
+	_, other := req(t, app, "POST", "/api/money/groups", "carol", `{"owner_name":"Carol","name":"Autre","rules":"","currency":"USD","amount":"5","frequency":"weekly","include_me":true}`)
+	_, om := req(t, app, "POST", "/api/onsave/groups/"+other["id"].(string)+"/messages", "carol", `{"body":"ailleurs"}`)
+	if st, _ := req(t, app, "POST", chat, "carol", `{"body":"x","reply_to":"`+om["id"].(string)+`"}`); st != 400 {
+		t.Fatalf("cross-group reply: %d", st)
+	}
+	req(t, app, "DELETE", chat+"/"+oid, "bob", "")
+	if st, _ := req(t, app, "POST", chat, "carol", `{"body":"x","reply_to":"`+oid+`"}`); st != 400 {
+		t.Fatalf("reply to deleted: %d", st)
+	}
+	// The earlier reply stays, without its quote.
+	_, page = req(t, app, "GET", chat, "alice", "")
+	for _, x := range page["messages"].([]any) {
+		if x.(map[string]any)["id"] == r["id"] && x.(map[string]any)["reply_to"] != nil {
+			t.Fatalf("quote of deleted message: %+v", x)
+		}
+	}
+}

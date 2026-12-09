@@ -98,12 +98,20 @@ func registerOnSave(api fiber.Router, d Deps) {
 			return moneyError(c, err)
 		}
 		var body struct {
-			Body string `json:"body"`
+			Body    string     `json:"body"`
+			ReplyTo *uuid.UUID `json:"reply_to"`
 		}
 		var photo []byte
 		if strings.HasPrefix(c.Get(fiber.HeaderContentType), fiber.MIMEMultipartForm) {
 			// A photo, with an optional caption.
 			body.Body = c.FormValue("body")
+			if r := c.FormValue("reply_to"); r != "" {
+				rid, err := uuid.Parse(r)
+				if err != nil {
+					return jsonError(c, fiber.StatusBadRequest, "Invalid reply.")
+				}
+				body.ReplyTo = &rid
+			}
 			fh, err := c.FormFile("photo")
 			if err != nil {
 				return jsonError(c, fiber.StatusBadRequest, "Choose a photo.")
@@ -123,7 +131,7 @@ func registerOnSave(api fiber.Router, d Deps) {
 		} else if err := decodeStrict(c, &body); err != nil {
 			return moneyError(c, err)
 		}
-		m, tell, mentioned, group, err := d.Money.PostMessage(c.Context(), auth.UserID(c), id, body.Body, photo)
+		m, tell, mentioned, repliedTo, group, err := d.Money.PostMessage(c.Context(), auth.UserID(c), id, body.Body, photo, body.ReplyTo)
 		if err != nil {
 			return moneyError(c, err)
 		}
@@ -135,6 +143,18 @@ func registerOnSave(api fiber.Router, d Deps) {
 				return "📷 " + pick(lang, "Photo", "Photo")
 			}
 			return m.Body
+		}
+		// A reply: its author is told even when the chat is muted.
+		if repliedTo != "" {
+			author, msgID := m.AuthorName, m.ID.String()
+			d.Push.Notify(repliedTo, func(lang string) push.Message {
+				return push.Message{
+					Title: pick(lang, author+" replied to you in "+group, author+" vous a répondu dans "+group),
+					Body:  preview(lang),
+					URL:   "/onsave/groups/" + id.String() + "/chat",
+					Tag:   "reply-" + msgID,
+				}
+			})
 		}
 		// Mentions: told even when the chat is muted, one alert per message.
 		for _, u := range mentioned {

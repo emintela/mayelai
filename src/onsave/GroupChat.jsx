@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { Bell, BellOff, ImagePlus, Loader2, Send, Trash2, X } from "lucide-react";
+import { Bell, BellOff, ImagePlus, Loader2, Reply, Send, Trash2, X } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -139,6 +139,7 @@ export default function GroupChat() {
   const filePick = useRef(null);
   const [photo, setPhoto] = useState(null); // { blob, url } waiting to be sent
   const [viewer, setViewer] = useState(null);
+  const [replyTo, setReplyTo] = useState(null); // the message being answered
   const bottom = useRef(null);
   const list = useRef(null);
   const nearBottom = useRef(true);
@@ -203,11 +204,12 @@ export default function GroupChat() {
     setBusy(true);
     setError(null);
     try {
-      const m = photo ? await api.postGroupPhoto(id, photo.blob, body) : await api.postGroupMessage(id, body);
+      const m = photo ? await api.postGroupPhoto(id, photo.blob, body, replyTo?.id) : await api.postGroupMessage(id, body, replyTo?.id);
       if (photo) photoCache.set(m.id, photo.url);
       setMsgs((cur) => [...(cur || []), m]);
       setText("");
       setPhoto(null);
+      setReplyTo(null);
       nearBottom.current = true;
     } catch (err) {
       setError(errorText(err));
@@ -321,6 +323,15 @@ export default function GroupChat() {
                       "cursor-pointer"
                     )}
                   >
+                    {m.reply_to && (
+                      <span className={cn("mb-1.5 block rounded-xl px-2.5 py-1.5 text-[13px] leading-snug", m.mine ? "bg-white/15" : "bg-os-line-soft")}>
+                        <span className={cn("block font-semibold", m.mine ? "text-white" : "text-os-brand-ink")}>{m.reply_to.author_name}</span>
+                        <span className={cn("line-clamp-2", m.mine ? "text-white/85" : "text-os-muted")}>
+                          {m.reply_to.photo && "📷 "}
+                          {m.reply_to.body || (m.reply_to.photo ? t("chatPhoto") : "")}
+                        </span>
+                      </span>
+                    )}
                     {m.photo && <ChatImage api={api} groupId={id} m={m} onOpen={setViewer} />}
                     {m.body && (
                       <span className={m.photo ? "block px-2 pt-1.5" : ""}>
@@ -366,6 +377,17 @@ export default function GroupChat() {
                           );
                         })}
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplyTo(m);
+                          setPicked(null);
+                          input.current?.focus();
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12px] font-semibold text-os-brand hover:bg-os-line-soft"
+                      >
+                        <Reply className="h-3.5 w-3.5" /> {t("chatReply")}
+                      </button>
                       {m.can_delete && (
                         <button type="button" onClick={() => remove(m)} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12px] font-semibold text-os-danger hover:bg-os-line-soft">
                           <Trash2 className="h-3.5 w-3.5" /> {t("chatDelete")}
@@ -402,6 +424,18 @@ export default function GroupChat() {
               <span className="truncate font-semibold">{n}</span>
             </button>
           ))}
+        </div>
+      )}
+      {replyTo && (
+        <div className="sticky bottom-[76px] z-10 mb-2 flex items-center gap-3 rounded-2xl border border-os-line bg-os-card px-3 py-2 shadow-lg">
+          <Reply className="h-4 w-4 shrink-0 text-os-brand" aria-hidden="true" />
+          <span className="min-w-0 flex-1 text-[13px]">
+            <span className="block font-semibold">{t("chatReplyingTo", { name: replyTo.author_name })}</span>
+            <span className="block truncate text-os-muted">{replyTo.body || (replyTo.photo ? `📷 ${t("chatPhoto")}` : "")}</span>
+          </span>
+          <button type="button" onClick={() => setReplyTo(null)} aria-label={t("chatReplyCancel")} className="inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-os-line-soft">
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
       {photo && (

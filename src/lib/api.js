@@ -98,12 +98,14 @@ export function useApi() {
       friendGroups: () => request("get", "/api/onsave/friend-groups"),
       groupMessages: (id, before) =>
         request("get", `/api/onsave/groups/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`),
-      postGroupMessage: (id, body) => request("post", `/api/onsave/groups/${encodeURIComponent(id)}/messages`, { data: { body } }),
+      postGroupMessage: (id, body, replyTo) =>
+        request("post", `/api/onsave/groups/${encodeURIComponent(id)}/messages`, { data: { body, ...(replyTo ? { reply_to: replyTo } : {}) } }),
       deleteGroupMessage: (id, mid) => request("delete", `/api/onsave/groups/${encodeURIComponent(id)}/messages/${mid}`),
-      postGroupPhoto: (id, photo, body) => {
+      postGroupPhoto: (id, photo, body, replyTo) => {
         const form = new FormData();
         form.append("photo", photo, "photo.jpg");
         form.append("body", body || "");
+        if (replyTo) form.append("reply_to", replyTo);
         return request("post", `/api/onsave/groups/${encodeURIComponent(id)}/messages`, { data: form });
       },
       groupPhoto: (id, mid) => request("get", `/api/onsave/groups/${encodeURIComponent(id)}/messages/${mid}/photo`, { responseType: "blob" }),
