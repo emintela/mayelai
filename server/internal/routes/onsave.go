@@ -2,6 +2,7 @@ package routes
 
 import (
 	"context"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,37 +100,83 @@ func registerOnSave(api fiber.Router, d Deps) {
 		var body struct {
 			Body string `json:"body"`
 		}
-		if err := decodeStrict(c, &body); err != nil {
+		var photo []byte
+		if strings.HasPrefix(c.Get(fiber.HeaderContentType), fiber.MIMEMultipartForm) {
+			// A photo, with an optional caption.
+			body.Body = c.FormValue("body")
+			fh, err := c.FormFile("photo")
+			if err != nil {
+				return jsonError(c, fiber.StatusBadRequest, "Choose a photo.")
+			}
+			if fh.Size > money.MaxPhotoBytes {
+				return jsonError(c, fiber.StatusBadRequest, "The photo is too large.")
+			}
+			f, err := fh.Open()
+			if err != nil {
+				return jsonError(c, fiber.StatusBadRequest, "Choose a photo.")
+			}
+			photo, err = io.ReadAll(io.LimitReader(f, money.MaxPhotoBytes+1))
+			f.Close()
+			if err != nil {
+				return jsonError(c, fiber.StatusBadRequest, "Choose a photo.")
+			}
+		} else if err := decodeStrict(c, &body); err != nil {
 			return moneyError(c, err)
 		}
-		m, tell, mentioned, group, err := d.Money.PostMessage(c.Context(), auth.UserID(c), id, body.Body)
+		m, tell, mentioned, group, err := d.Money.PostMessage(c.Context(), auth.UserID(c), id, body.Body, photo)
 		if err != nil {
 			return moneyError(c, err)
 		}
+		preview := func(lang string) string {
+			if m.Photo != nil {
+				if m.Body != "" {
+					return "📷 " + m.Body
+				}
+				return "📷 " + pick(lang, "Photo", "Photo")
+			}
+			return m.Body
+		}
 		// Mentions: told even when the chat is muted, one alert per message.
 		for _, u := range mentioned {
-			author, text, msgID := m.AuthorName, m.Body, m.ID.String()
+			author, msgID := m.AuthorName, m.ID.String()
 			d.Push.Notify(u, func(lang string) push.Message {
 				return push.Message{
 					Title: pick(lang, author+" mentioned you in "+group, author+" vous a mentionné dans "+group),
-					Body:  text,
+					Body:  preview(lang),
 					URL:   "/onsave/groups/" + id.String() + "/chat",
 					Tag:   "mention-" + msgID,
 				}
 			})
 		}
 		for _, u := range tell {
-			author, text := m.AuthorName, m.Body
+			author := m.AuthorName
 			d.Push.Notify(u, func(lang string) push.Message {
 				return push.Message{
 					Title: group,
-					Body:  author + ": " + text,
+					Body:  author + ": " + preview(lang),
 					URL:   "/onsave/groups/" + id.String() + "/chat",
 					Tag:   "chat-" + id.String(),
 				}
 			})
 		}
 		return c.Status(fiber.StatusCreated).JSON(m)
+	})
+	o.Get("/groups/:id/messages/:mid/photo", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		mid, err := loanID(c, "mid")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		data, err := d.Money.ChatPhotoData(c.Context(), auth.UserID(c), id, mid)
+		if err != nil {
+			return moneyError(c, err)
+		}
+		c.Set(fiber.HeaderContentType, "image/jpeg")
+		c.Set(fiber.HeaderCacheControl, "private, max-age=604800")
+		return c.Send(data)
 	})
 	o.Delete("/groups/:id/messages/:mid", func(c fiber.Ctx) error {
 		id, err := loanID(c, "id")

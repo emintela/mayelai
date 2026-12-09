@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { Bell, BellOff, Loader2, Send, Trash2 } from "lucide-react";
+import { Bell, BellOff, ImagePlus, Loader2, Send, Trash2, X } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -40,6 +40,73 @@ function Body({ text, names, mine }) {
   );
 }
 
+// Shrinks a picked photo on the phone (at most 1600px, JPEG) so it uploads
+// fast and stays under the server's size limit.
+async function shrinkPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = url;
+    });
+    for (const [side, quality] of [
+      [1600, 0.82],
+      [1600, 0.7],
+      [1200, 0.7],
+      [900, 0.65],
+    ]) {
+      const scale = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.naturalWidth * scale);
+      canvas.height = Math.round(img.naturalHeight * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", quality));
+      if (blob && blob.size <= 880 * 1024) return blob;
+    }
+    throw new Error("too large");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Photos load with the person's sign-in, then show from memory.
+const photoCache = new Map();
+function ChatImage({ api, groupId, m, onOpen }) {
+  const [src, setSrc] = useState(() => photoCache.get(m.id) || null);
+  useEffect(() => {
+    if (src) return;
+    let live = true;
+    api
+      .groupPhoto(groupId, m.id)
+      .then((blob) => {
+        const u = URL.createObjectURL(blob);
+        photoCache.set(m.id, u);
+        if (live) setSrc(u);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [api, groupId, m.id, src]);
+  const w = Math.min(240, m.photo.width);
+  const h = Math.round((w * m.photo.height) / m.photo.width);
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        if (src) onOpen(src);
+      }}
+      className="block overflow-hidden rounded-2xl bg-os-line-soft"
+      style={{ width: w, height: Math.min(h, 320) }}
+    >
+      {src && <img src={src} alt="" className="h-full w-full object-cover" />}
+    </button>
+  );
+}
+
 // The "@…" being typed at the end of the message, if any.
 function mentionQuery(text) {
   const m = text.match(/(?:^|\s)@([^\s@]{0,30}(?: [^\s@]{0,30})?)$/u);
@@ -68,6 +135,9 @@ export default function GroupChat() {
   const [gone, setGone] = useState(false);
   const [picked, setPicked] = useState(null);
   const input = useRef(null);
+  const filePick = useRef(null);
+  const [photo, setPhoto] = useState(null); // { blob, url } waiting to be sent
+  const [viewer, setViewer] = useState(null);
   const bottom = useRef(null);
   const list = useRef(null);
   const nearBottom = useRef(true);
@@ -109,16 +179,34 @@ export default function GroupChat() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  const pickPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setError(null);
+    try {
+      const blob = await shrinkPhoto(file);
+      setPhoto((old) => {
+        if (old) URL.revokeObjectURL(old.url);
+        return { blob, url: URL.createObjectURL(blob) };
+      });
+    } catch {
+      setError(t("chatPhotoError"));
+    }
+  };
+
   const send = async (e) => {
     e?.preventDefault();
     const body = text.trim();
-    if (!body || busy) return;
+    if ((!body && !photo) || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const m = await api.postGroupMessage(id, body);
+      const m = photo ? await api.postGroupPhoto(id, photo.blob, body) : await api.postGroupMessage(id, body);
+      if (photo) photoCache.set(m.id, photo.url);
       setMsgs((cur) => [...(cur || []), m]);
       setText("");
+      setPhoto(null);
       nearBottom.current = true;
     } catch (err) {
       setError(errorText(err));
@@ -208,18 +296,28 @@ export default function GroupChat() {
                 {!m.mine && (sameAuthor ? <span className="w-8 shrink-0" /> : <Avatar name={m.author_name} size={32} />)}
                 <div className={cn("flex max-w-[78%] flex-col", m.mine ? "items-end" : "items-start")}>
                   {!m.mine && !sameAuthor && <span className="mb-0.5 px-1 text-[12px] font-semibold text-os-muted">{m.author_name}</span>}
-                  <button
-                    type="button"
+                  <div
+                    role={m.can_delete ? "button" : undefined}
+                    tabIndex={m.can_delete ? 0 : undefined}
+                    aria-label={m.can_delete ? t("chatDelete") : undefined}
+                    aria-expanded={m.can_delete ? picked === m.id : undefined}
                     onClick={() => m.can_delete && setPicked(picked === m.id ? null : m.id)}
+                    onKeyDown={(e) => m.can_delete && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setPicked(picked === m.id ? null : m.id))}
                     className={cn(
                       "whitespace-pre-wrap break-words rounded-[20px] px-3.5 py-2 text-left text-[15px] leading-snug",
                       m.mine ? "rounded-br-md bg-os-btn text-white" : "rounded-bl-md border border-os-line bg-os-card text-os-ink",
+                      m.photo && "p-1.5",
                       !m.can_delete && "cursor-default"
                     )}
                   >
-                    <Body text={m.body} names={names.concat(group?.you?.name || [])} mine={m.mine} />
+                    {m.photo && <ChatImage api={api} groupId={id} m={m} onOpen={setViewer} />}
+                    {m.body && (
+                      <span className={m.photo ? "block px-2 pt-1.5" : ""}>
+                        <Body text={m.body} names={names.concat(group?.you?.name || [])} mine={m.mine} />
+                      </span>
+                    )}
                     <span className={cn("ml-2 align-bottom text-[10.5px]", m.mine ? "text-white/70" : "text-os-muted")}>{timeOf(m.created_at, lang)}</span>
-                  </button>
+                  </div>
                   {picked === m.id && (
                     <button type="button" onClick={() => remove(m)} className="mt-1 inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12px] font-semibold text-os-danger hover:bg-os-line-soft">
                       <Trash2 className="h-3.5 w-3.5" /> {t("chatDelete")}
@@ -256,11 +354,37 @@ export default function GroupChat() {
           ))}
         </div>
       )}
+      {photo && (
+        <div className="sticky bottom-[76px] z-10 mb-2 flex items-center gap-3 rounded-2xl border border-os-line bg-os-card p-2 shadow-lg">
+          <img src={photo.url} alt="" className="h-16 w-16 rounded-xl object-cover" />
+          <span className="flex-1 text-[13px] text-os-muted">{t("chatPhotoReady")}</span>
+          <button type="button" onClick={() => setPhoto(null)} aria-label={t("chatPhotoRemove")} className="inline-flex h-10 w-10 items-center justify-center rounded-full hover:bg-os-line-soft">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      )}
+      {viewer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4" onClick={() => setViewer(null)}>
+          <img src={viewer} alt="" className="max-h-full max-w-full rounded-lg object-contain" />
+          <button type="button" onClick={() => setViewer(null)} aria-label={t("osClose")} className="absolute right-4 top-4 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white" style={{ marginTop: "env(safe-area-inset-top)" }}>
+            <X className="h-6 w-6" />
+          </button>
+        </div>
+      )}
       <form
         onSubmit={send}
         className="sticky bottom-0 -mx-5 flex items-end gap-2 border-t border-os-line bg-os-bg/95 px-5 pt-3 backdrop-blur"
         style={{ paddingBottom: "max(env(safe-area-inset-bottom), 12px)" }}
       >
+        <input ref={filePick} type="file" accept="image/*" className="hidden" onChange={pickPhoto} />
+        <button
+          type="button"
+          onClick={() => filePick.current?.click()}
+          aria-label={t("chatAddPhoto")}
+          className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-os-line bg-os-card text-os-brand hover:bg-os-line-soft"
+        >
+          <ImagePlus className="h-5 w-5" />
+        </button>
         <label htmlFor="chat-input" className="sr-only">
           {t("chatPlaceholder")}
         </label>
@@ -280,7 +404,7 @@ export default function GroupChat() {
           placeholder={t("chatPlaceholder")}
           className="max-h-32 min-h-12 flex-1 resize-none rounded-3xl border border-os-line bg-os-card px-4 py-3 text-base outline-none focus:border-os-brand focus:ring-2 focus:ring-os-brand/25"
         />
-        <button type="submit" disabled={busy || !text.trim()} aria-label={t("fdSend")} className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-os-btn text-white disabled:opacity-40">
+        <button type="submit" disabled={busy || (!text.trim() && !photo)} aria-label={t("fdSend")} className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-os-btn text-white disabled:opacity-40">
           {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
         </button>
       </form>

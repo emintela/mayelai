@@ -22,12 +22,13 @@ const (
 )
 
 type ChatMessage struct {
-	ID         uuid.UUID `json:"id"`
-	AuthorName string    `json:"author_name"`
-	Mine       bool      `json:"mine"`
-	Body       string    `json:"body"`
-	CreatedAt  time.Time `json:"created_at"`
-	CanDelete  bool      `json:"can_delete"`
+	ID         uuid.UUID  `json:"id"`
+	AuthorName string     `json:"author_name"`
+	Mine       bool       `json:"mine"`
+	Body       string     `json:"body"`
+	CreatedAt  time.Time  `json:"created_at"`
+	CanDelete  bool       `json:"can_delete"`
+	Photo      *ChatPhoto `json:"photo,omitempty"`
 }
 
 type ChatPage struct {
@@ -71,9 +72,10 @@ func (s *Store) Messages(ctx context.Context, user string, id uuid.UUID, before 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, user_id, author_name, body, created_at FROM money_group_messages
-		WHERE group_id = $1 AND ($2::timestamptz IS NULL OR created_at < $2)
-		ORDER BY created_at DESC, id DESC LIMIT $3`, id, before, chatPage+1)
+	rows, err := s.pool.Query(ctx, `SELECT m.id, m.user_id, m.author_name, m.body, m.created_at, p.width, p.height
+		FROM money_group_messages m LEFT JOIN money_group_photos p ON p.message_id = m.id
+		WHERE m.group_id = $1 AND ($2::timestamptz IS NULL OR m.created_at < $2)
+		ORDER BY m.created_at DESC, m.id DESC LIMIT $3`, id, before, chatPage+1)
 	if err != nil {
 		return nil, err
 	}
@@ -82,8 +84,12 @@ func (s *Store) Messages(ctx context.Context, user string, id uuid.UUID, before 
 	for rows.Next() {
 		var m ChatMessage
 		var author string
-		if err := rows.Scan(&m.ID, &author, &m.AuthorName, &m.Body, &m.CreatedAt); err != nil {
+		var w, h *int
+		if err := rows.Scan(&m.ID, &author, &m.AuthorName, &m.Body, &m.CreatedAt, &w, &h); err != nil {
 			return nil, err
+		}
+		if w != nil && h != nil {
+			m.Photo = &ChatPhoto{Width: *w, Height: *h}
 		}
 		m.Mine = author == user
 		m.CanDelete = m.Mine || organizer
@@ -110,10 +116,18 @@ func (s *Store) Messages(ctx context.Context, user string, id uuid.UUID, before 
 // PostMessage adds a message. It returns it, the accounts to tell (in the
 // group, not muted, not the author, not mentioned), the accounts it mentions
 // with @Name (told even when muted), and the group's name.
-func (s *Store) PostMessage(ctx context.Context, user string, id uuid.UUID, body string) (m *ChatMessage, tell, mentioned []string, group string, err error) {
+// A photo (JPEG or PNG bytes) may come with or without text.
+func (s *Store) PostMessage(ctx context.Context, user string, id uuid.UUID, body string, photo []byte) (m *ChatMessage, tell, mentioned []string, group string, err error) {
 	body = strings.TrimSpace(body)
-	if body == "" || utf8.RuneCountInString(body) > 1000 {
+	if (body == "" && photo == nil) || utf8.RuneCountInString(body) > 1000 {
 		return nil, nil, nil, "", invalid("Write a message of up to 1,000 characters.")
+	}
+	var clean []byte
+	var pw, ph int
+	if photo != nil {
+		if clean, pw, ph, err = cleanPhoto(photo); err != nil {
+			return nil, nil, nil, "", err
+		}
 	}
 	name, _, err := s.chatAccess(ctx, user, id)
 	if err != nil {
@@ -128,8 +142,23 @@ func (s *Store) PostMessage(ctx context.Context, user string, id uuid.UUID, body
 		return nil, nil, nil, "", invalid("You're sending messages too fast. Wait a moment.")
 	}
 	m = &ChatMessage{AuthorName: name, Mine: true, Body: body, CanDelete: true}
-	if err := s.pool.QueryRow(ctx, `INSERT INTO money_group_messages (group_id, user_id, author_name, body) VALUES ($1, $2, $3, $4)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, nil, nil, "", err
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.QueryRow(ctx, `INSERT INTO money_group_messages (group_id, user_id, author_name, body) VALUES ($1, $2, $3, $4)
 		RETURNING id, created_at`, id, user, name, body).Scan(&m.ID, &m.CreatedAt); err != nil {
+		return nil, nil, nil, "", err
+	}
+	if clean != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO money_group_photos (message_id, group_id, data, width, height) VALUES ($1, $2, $3, $4, $5)`,
+			m.ID, id, clean, pw, ph); err != nil {
+			return nil, nil, nil, "", err
+		}
+		m.Photo = &ChatPhoto{Width: pw, Height: ph}
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return nil, nil, nil, "", err
 	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO money_group_chat_reads (group_id, user_id) VALUES ($1, $2)

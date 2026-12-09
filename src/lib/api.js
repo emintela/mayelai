@@ -9,13 +9,14 @@ export function useApi() {
   getTokenRef.current = getToken;
 
   return useMemo(() => {
-    const request = async (method, url, { data, params } = {}) => {
+    const request = async (method, url, { data, params, responseType } = {}) => {
       const token = await getTokenRef.current();
       const res = await axios({
         method,
         url,
         data,
         params,
+        responseType,
         headers: { Authorization: `Bearer ${token}` },
       });
       return res.data;
@@ -99,6 +100,13 @@ export function useApi() {
         request("get", `/api/onsave/groups/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`),
       postGroupMessage: (id, body) => request("post", `/api/onsave/groups/${encodeURIComponent(id)}/messages`, { data: { body } }),
       deleteGroupMessage: (id, mid) => request("delete", `/api/onsave/groups/${encodeURIComponent(id)}/messages/${mid}`),
+      postGroupPhoto: (id, photo, body) => {
+        const form = new FormData();
+        form.append("photo", photo, "photo.jpg");
+        form.append("body", body || "");
+        return request("post", `/api/onsave/groups/${encodeURIComponent(id)}/messages`, { data: form });
+      },
+      groupPhoto: (id, mid) => request("get", `/api/onsave/groups/${encodeURIComponent(id)}/messages/${mid}/photo`, { responseType: "blob" }),
       setChatMute: (id, muted) => request("put", `/api/onsave/groups/${encodeURIComponent(id)}/chat-mute`, { data: { muted } }),
       // Money requests (request / give) and how people pay you
       listRequests: () => request("get", "/api/money/requests"),
