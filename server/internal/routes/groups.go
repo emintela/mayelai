@@ -3,6 +3,7 @@ package routes
 import (
 	"errors"
 	"log"
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -201,7 +202,12 @@ func registerGroups(m fiber.Router, d Deps, aiLimiter fiber.Handler) {
 		if err := decodeStrict(c, &body); err != nil {
 			return nil, err
 		}
-		return d.Money.Start(c.Context(), auth.UserID(c), id, body.StartDate, clientToday(body.Today))
+		owner := auth.UserID(c)
+		grp, err := d.Money.Start(c.Context(), owner, id, body.StartDate, clientToday(body.Today))
+		if err == nil {
+			notifyStarted(d, grp, owner)
+		}
+		return grp, err
 	}))
 	g.Post("/:id/payments", withID(func(c fiber.Ctx, id uuid.UUID) (*money.Group, error) {
 		var body struct {
@@ -353,5 +359,46 @@ func groupDraft(d Deps) fiber.Handler {
 			return moneyError(c, err)
 		}
 		return c.JSON(fiber.Map{"message": msg})
+	}
+}
+
+// notifyStarted tells each member with the app that the group has started:
+// when round 1 is and to whom they pay, and when they receive the pot.
+func notifyStarted(d Deps, g *money.Group, organizer string) {
+	if len(g.Rounds) == 0 {
+		return
+	}
+	first := g.Rounds[0]
+	for _, m := range g.Members {
+		if m.UserID == nil || *m.UserID == "" || *m.UserID == organizer {
+			continue
+		}
+		var mine *money.Round
+		for i := range g.Rounds {
+			if g.Rounds[i].RecipientID == m.ID {
+				mine = &g.Rounds[i]
+			}
+		}
+		d.Push.Notify(*m.UserID, func(lang string) push.Message {
+			amount, pot := amountText(g.AmountCents, g.Currency, lang), amountText(g.PotCents, g.Currency, lang)
+			var body string
+			if mine != nil && mine.Number == 1 {
+				body = pick(lang, "You receive the first pot: "+pot+" on "+dueText(first.Date.Time, lang)+".",
+					"Vous recevez la première cagnotte : "+pot+" le "+dueText(first.Date.Time, lang)+".")
+			} else {
+				body = pick(lang, "Round 1 on "+dueText(first.Date.Time, lang)+": "+amount+" to "+first.RecipientName+".",
+					"Tour 1 le "+dueText(first.Date.Time, lang)+" : "+amount+" pour "+first.RecipientName+".")
+				if mine != nil {
+					body += pick(lang, " You receive "+pot+" in round "+strconv.Itoa(mine.Number)+" ("+dueText(mine.Date.Time, lang)+").",
+						" Vous recevez "+pot+" au tour "+strconv.Itoa(mine.Number)+" ("+dueText(mine.Date.Time, lang)+").")
+				}
+			}
+			return push.Message{
+				Title: pick(lang, g.Name+" has started", g.Name+" a commencé"),
+				Body:  body,
+				URL:   "/onsave/groups/" + g.ID.String(),
+				Tag:   "start-" + g.ID.String(),
+			}
+		})
 	}
 }

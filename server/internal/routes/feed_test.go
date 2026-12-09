@@ -653,3 +653,26 @@ func TestJoinApproval(t *testing.T) {
 		t.Fatalf("after direct join: %+v", pg["member_count"])
 	}
 }
+
+func TestStartAlerts(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob", "carol")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	id, token := g["id"].(string), g["share_token"].(string)
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	req(t, app, "POST", "/api/onsave/join/"+token, "carol", `{"name":"Carol","phone":""}`)
+	start := time.Now().AddDate(0, 0, 3)
+	if st, _ := req(t, app, "POST", "/api/money/groups/"+id+"/start", "alice", `{"start_date":"`+start.Format("2006-01-02")+`"}`); st != 200 {
+		t.Fatalf("start: %d", st)
+	}
+	// Order: Eddy (organizer) 1, Bob 2, Carol 3. Bob and Carol are told; Alice isn't.
+	day1 := start.Format("Jan 2, 2006")
+	m := pushes.waitFor(t, "Likelemba ya ba Ndeko has started")
+	if !strings.HasPrefix(m.Body, "Round 1 on "+day1+": $100 to ") || !strings.Contains(m.Body, " You receive $300 in round ") || m.URL != "/onsave/groups/"+id {
+		t.Fatalf("start alert: %+v", m)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "has started"); n != 2 {
+		t.Fatalf("start alerts: %d", n)
+	}
+}
