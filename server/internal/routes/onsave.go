@@ -2,11 +2,13 @@ package routes
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 
 	"mayelai/server/internal/auth"
 	"mayelai/server/internal/money"
@@ -236,6 +238,27 @@ func registerOnSave(api fiber.Router, d Deps) {
 					Tag:   "feed-" + body.Item,
 				}
 			})
+		}
+		// A comment on a group event also tells the group's organizer.
+		if strings.HasPrefix(body.Item, "g:") {
+			if p := strings.Split(body.Item, ":"); len(p) == 5 {
+				if gid, err := uuid.Parse(p[2]); err == nil {
+					if owner, name, err := d.Money.GroupOwnerByID(c.Context(), gid); err == nil && owner != user && !slices.Contains(parts, owner) {
+						text, who := cm.Body, cm.Author
+						d.Push.Notify(owner, func(lang string) push.Message {
+							if who == "" {
+								who = pick(lang, "Someone", "Quelqu'un")
+							}
+							return push.Message{
+								Title: pick(lang, who+" commented in "+name, who+" a commenté dans "+name),
+								Body:  text,
+								URL:   "/onsave/activity",
+								Tag:   "feed-" + body.Item,
+							}
+						})
+					}
+				}
+			}
 		}
 		return c.Status(fiber.StatusCreated).JSON(cm)
 	})

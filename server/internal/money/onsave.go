@@ -316,3 +316,9 @@ func (s *Store) Activity(ctx context.Context, user string, limit int) ([]Event, 
 	}
 	return out, rows.Err()
 }
+
+// GroupOwnerByID returns a group's organizer account and name.
+func (s *Store) GroupOwnerByID(ctx context.Context, id uuid.UUID) (owner, name string, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT owner_id, name FROM money_groups WHERE id = $1`, id).Scan(&owner, &name)
+	return
+}

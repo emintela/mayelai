@@ -805,3 +805,35 @@ func TestConfirmedAlerts(t *testing.T) {
 		t.Fatalf("confirmed alerts: %d", n)
 	}
 }
+
+func TestGroupCommentAlerts(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob", "carol")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	token := g["share_token"].(string)
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	req(t, app, "POST", "/api/onsave/join/"+token, "carol", `{"name":"Carol","phone":""}`)
+	req(t, app, "PUT", "/api/onsave/feed/settings", "bob", `{"visibility":"everyone","show_amounts":false}`)
+
+	// Carol comments on "Bob joined": Bob (it's about him) and Alice (organizer) are told.
+	var item string
+	for _, it := range feedItems(t, app, "carol", "groups") {
+		if it["kind"] == "joined" && it["who"] == "Bob" {
+			item = it["id"].(string)
+		}
+	}
+	if item == "" {
+		t.Fatal("no join item")
+	}
+	req(t, app, "POST", "/api/onsave/feed/comments", "carol", `{"item":"`+item+`","body":"Bienvenue Bob!","author_name":"Carol"}`)
+	if m := pushes.waitFor(t, "Carol commented in Likelemba ya ba Ndeko"); m.Body != "Bienvenue Bob!" {
+		t.Fatalf("organizer alert: %+v", m)
+	}
+	pushes.waitFor(t, "Carol commented on your activity")
+	// The organizer commenting doesn't alert themselves.
+	req(t, app, "POST", "/api/onsave/feed/comments", "alice", `{"item":"`+item+`","body":"Bienvenue!","author_name":"Eddy"}`)
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "commented in"); n != 1 {
+		t.Fatalf("organizer alerts: %d", n)
+	}
+}
