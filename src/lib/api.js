@@ -89,6 +89,9 @@ export function useApi() {
       feedComments: (item) => request("get", `/api/onsave/feed/comments?item=${encodeURIComponent(item)}`),
       addFeedComment: (item, body, authorName) => request("post", "/api/onsave/feed/comments", { data: { item, body, author_name: authorName } }),
       deleteFeedComment: (id) => request("delete", `/api/onsave/feed/comments/${id}`),
+      createHelpPost: (body) => request("post", "/api/onsave/help", { data: body }),
+      respondHelpPost: (id, name) => request("post", `/api/onsave/help/${id}/respond`, { data: { name } }),
+      closeHelpPost: (id) => request("post", `/api/onsave/help/${id}/close`),
       // Money requests (request / give) and how people pay you
       listRequests: () => request("get", "/api/money/requests"),
       createRequests: (body) => request("post", "/api/money/requests", { data: body }),

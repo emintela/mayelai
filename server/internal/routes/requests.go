@@ -53,6 +53,9 @@ func registerRequests(m fiber.Router, d Deps) {
 		for i := range list {
 			r := list[i]
 			d.Push.Notify(r.CounterpartyUserID(), func(lang string) push.Message { return newRequestMessage(&r, lang) })
+			if r.Status == "sent" { // a gift: money already moved
+				notifyFriendActivity(d, "r:"+r.ID.String(), r.OwnerID(), r.CounterpartyUserID())
+			}
 		}
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"requests": list})
 	})
@@ -104,6 +107,9 @@ func registerRequests(m fiber.Router, d Deps) {
 			return moneyError(c, err)
 		}
 		d.Push.Notify(r.CounterpartyUserID(), func(lang string) push.Message { return ownerActionMessage(r, action, lang) })
+		if action == "received" {
+			notifyFriendActivity(d, "r:"+r.ID.String(), r.OwnerID(), r.CounterpartyUserID())
+		}
 		return c.JSON(fiber.Map{"request": r})
 	})
 
@@ -229,6 +235,9 @@ func registerPublicRequests(app *fiber.App, d Deps, ipLimit fiber.Handler) {
 			return moneyError(c, err)
 		}
 		d.Push.Notify(r.OwnerID(), func(lang string) push.Message { return replyMessage(r, action, lang) })
+		if action == "sent" || action == "received" {
+			notifyFriendActivity(d, "r:"+r.ID.String(), r.OwnerID(), r.CounterpartyUserID())
+		}
 		pr, err := d.Money.PublicView(c.Context(), r)
 		if err != nil {
 			return moneyError(c, err)

@@ -74,6 +74,7 @@ export default function MoneyFlow() {
   const startKind = KINDS[mode].includes(kindParam) ? kindParam : KINDS[mode][0];
   const [kind, setKind] = useState(startKind);
   const [feedVis, setFeedVis] = useState(""); // "" = my Activity setting
+  const [toFriends, setToFriends] = useState(false); // help: ask all my friends in Activity
   const [split, setSplit] = useState(false);
   const [includeMe, setIncludeMe] = useState(true);
   const [due, setDue] = useState("");
@@ -94,7 +95,8 @@ export default function MoneyFlow() {
 
   const cents = toCents(amount);
   // Asking for help "as a loan" is a borrow request.
-  const sendKind = kind === "help" && asLoan ? "borrow" : kind;
+  const friendsPost = kind === "help" && toFriends;
+  const sendKind = kind === "help" && asLoan && !toFriends ? "borrow" : kind;
   const isLoan = sendKind === "borrow" || sendKind === "lend";
   const interest = isLoan && intKind ? { interest: intKind, interest_value: String(intValue).replace(",", ".") } : {};
   const canSplit = kind === "owed" && people.length > 0;
@@ -118,6 +120,18 @@ export default function MoneyFlow() {
   const submit = async () => {
     setError(null);
     if (!cents) return setError(t("osmEnterAmount"));
+    if (friendsPost) {
+      setBusy(true);
+      try {
+        store(NAME_KEY, ownerName);
+        await api.createHelpPost({ owner_name: ownerName, amount: String(amount).replace(",", "."), currency, note });
+        navigate("/onsave/activity");
+      } catch (err) {
+        setError(errorText(err));
+        setBusy(false);
+      }
+      return;
+    }
     if (!people.length) return setError(t("osmChoosePerson"));
     if (kind === "lend" && people.length > 1) return setError(t("osmOnePersonLend"));
     setBusy(true);
@@ -265,6 +279,8 @@ export default function MoneyFlow() {
         )}
       </section>
 
+      {!friendsPost && (
+      <>
       {/* People */}
       <section className={cn(card, "space-y-3 p-4")}>
         <div className="flex items-center justify-between gap-2">
@@ -331,6 +347,8 @@ export default function MoneyFlow() {
           </div>
         )}
       </section>
+      </>
+      )}
 
       {/* What it is */}
       <section className="space-y-2.5">
@@ -373,12 +391,23 @@ export default function MoneyFlow() {
       )}
 
       {kind === "help" && (
-        <section className={cn(card, "p-4")}>
-          <label className="flex items-center justify-between gap-3 text-sm font-semibold">
-            {t("osmAsLoan")}
-            <input type="checkbox" checked={asLoan} onChange={(e) => setAsLoan(e.target.checked)} className="h-5 w-5 accent-[#5a3fd4]" />
+        <section className={cn(card, "space-y-3 p-4")}>
+          <label className="block">
+            <span className="flex items-center justify-between gap-3 text-sm font-semibold">
+              {t("fdAskFriends")}
+              <input type="checkbox" checked={toFriends} onChange={(e) => setToFriends(e.target.checked)} className="h-5 w-5 accent-[#5a3fd4]" />
+            </span>
+            <span className="mt-1 block text-[12.5px] text-os-muted">{t("fdAskFriendsBody")}</span>
           </label>
-          {!asLoan && <p className="mt-1 text-[12.5px] text-os-muted">{t("osmAsLoanBody")}</p>}
+          {!toFriends && (
+            <div className="border-t border-os-line-soft pt-3">
+              <label className="flex items-center justify-between gap-3 text-sm font-semibold">
+                {t("osmAsLoan")}
+                <input type="checkbox" checked={asLoan} onChange={(e) => setAsLoan(e.target.checked)} className="h-5 w-5 accent-[#5a3fd4]" />
+              </label>
+              {!asLoan && <p className="mt-1 text-[12.5px] text-os-muted">{t("osmAsLoanBody")}</p>}
+            </div>
+          )}
         </section>
       )}
       {isLoan && (
@@ -405,7 +434,7 @@ export default function MoneyFlow() {
         <span className={label}>{t("osmNote")}</span>
         <input id="flow-note" maxLength={300} placeholder={t("osmNotePh")} value={note} onChange={(e) => setNote(e.target.value)} className={field} />
       </label>
-      {kind !== "lend" && (
+      {kind !== "lend" && !friendsPost && (
         <label className="block">
           <span className={label}>{t("fdFlowWho")}</span>
           <select id="flow-feed" value={feedVis} onChange={(e) => setFeedVis(e.target.value)} className={field}>

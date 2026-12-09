@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -292,4 +293,167 @@ func TestFeedLikeAlerts(t *testing.T) {
 	// Unliking sends nothing.
 	req(t, app, "PUT", "/api/onsave/feed/like", "carol", `{"item":"`+item+`","liked":false}`)
 	waitCount(3)
+}
+
+func countTitles(p *pushLog, text string) int {
+	n := 0
+	for _, m := range p.all() {
+		if strings.Contains(m.Title, text) {
+			n++
+		}
+	}
+	return n
+}
+
+func subscribeAll(t *testing.T, app *fiber.App, users ...string) {
+	t.Helper()
+	for _, u := range users {
+		body := `{"lang":"en","subscription":{"endpoint":"https://push.example/` + u + `","keys":{"p256dh":"BNcR","auth":"tBHI"}}}`
+		if st, _ := req(t, app, "POST", "/api/push/subscribe", u, body); st != 200 {
+			t.Fatalf("subscribe %s: %d", u, st)
+		}
+	}
+}
+
+func TestHelpPosts(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob", "carol", "dave")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	token := g["share_token"].(string)
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	req(t, app, "POST", "/api/onsave/join/"+token, "carol", `{"name":"Carol","phone":""}`)
+
+	// Carol turns help alerts off; saving privacy later without alert fields keeps that.
+	req(t, app, "PUT", "/api/onsave/feed/settings", "carol", `{"visibility":"hide_name","show_amounts":false,"alert_friend_help":false}`)
+	req(t, app, "PUT", "/api/onsave/feed/settings", "carol", `{"visibility":"everyone","show_amounts":false}`)
+	if _, s := req(t, app, "GET", "/api/onsave/feed/settings", "carol", ""); s["alert_friend_help"] != false || s["alert_friend_activity"] != false || s["visibility"] != "everyone" {
+		t.Fatalf("carol settings: %+v", s)
+	}
+	if _, s := req(t, app, "GET", "/api/onsave/feed/settings", "bob", ""); s["alert_friend_help"] != true || s["alert_friend_activity"] != false {
+		t.Fatalf("bob defaults: %+v", s)
+	}
+
+	// Alice asks her friends for $400.
+	if st, _ := req(t, app, "POST", "/api/onsave/help", "alice", `{"owner_name":"","amount":"400","currency":"USD","note":"x"}`); st != 400 {
+		t.Fatalf("no name: %d", st)
+	}
+	st, p := req(t, app, "POST", "/api/onsave/help", "alice", `{"owner_name":"Alice","amount":"400","currency":"USD","note":"Car repair"}`)
+	if st != 201 || p["status"] != "open" {
+		t.Fatalf("create: %d %+v", st, p)
+	}
+	post := p["id"].(string)
+	m := pushes.waitFor(t, "Alice is asking friends for help")
+	if m.Body != "$400.00 · Car repair" && !strings.Contains(m.Body, "Car repair") {
+		t.Fatalf("help alert: %+v", m)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "Alice is asking friends for help"); n != 1 { // bob only: carol off, dave not a friend
+		t.Fatalf("help alerts: %d", n)
+	}
+
+	// Bob sees it; Dave doesn't.
+	it := findItem(feedItems(t, app, "bob", "friends"), "help_post")
+	if it == nil || it["who"] != "Alice" || it["open"] != true || it["amount_cents"].(float64) != 40000 || it["raised_cents"].(float64) != 0 || it["mine"] != false {
+		t.Fatalf("bob sees: %+v", it)
+	}
+	if findItem(feedItems(t, app, "dave", "all"), "help_post") != nil {
+		t.Fatal("dave sees the post")
+	}
+	if own := findItem(feedItems(t, app, "alice", "mine"), "help_post"); own == nil || own["who_you"] != true {
+		t.Fatalf("alice's own: %+v", own)
+	}
+
+	// Bob helps: he gets his own help request (the same one if he taps again).
+	st, r := req(t, app, "POST", "/api/onsave/help/"+post+"/respond", "bob", `{"name":"Bob"}`)
+	if st != 200 || r["token"] == "" {
+		t.Fatalf("respond: %d %+v", st, r)
+	}
+	tok := r["token"].(string)
+	if _, again := req(t, app, "POST", "/api/onsave/help/"+post+"/respond", "bob", `{"name":"Bob"}`); again["token"] != tok {
+		t.Fatalf("second respond: %+v", again)
+	}
+	for _, u := range []string{"dave", "alice"} {
+		if st, _ := req(t, app, "POST", "/api/onsave/help/"+post+"/respond", u, `{"name":"X"}`); st != 404 {
+			t.Fatalf("%s respond: %d", u, st)
+		}
+	}
+	pub := "/api/public/requests/" + tok
+	if _, pr := req(t, app, "GET", pub, "", ""); pr["kind"] != "help" || pr["amount_cents"].(float64) != 40000 || pr["owner_name"] != "Alice" {
+		t.Fatalf("bob's request: %+v", pr)
+	}
+	req(t, app, "POST", pub+"/counter", "", `{"amount":"150","note":"I can do 150"}`)
+	_, mine := req(t, app, "GET", "/api/money/requests", "alice", "")
+	var reqID string
+	for _, x := range mine["mine"].([]any) {
+		reqID = x.(map[string]any)["id"].(string)
+	}
+	req(t, app, "POST", "/api/money/requests/"+reqID+"/accept_counter", "alice", "")
+	req(t, app, "POST", pub+"/sent", "", `{"method":"Zelle"}`)
+	it = findItem(feedItems(t, app, "bob", "friends"), "help_post")
+	if it["raised_cents"].(float64) != 15000 || it["helpers"].(float64) != 1 || it["link"] != "/r/"+tok {
+		t.Fatalf("after help: %+v", it)
+	}
+
+	// Likes work on posts; closing stops new answers.
+	if st, _ := req(t, app, "PUT", "/api/onsave/feed/like", "bob", `{"item":"h:`+post+`","liked":true}`); st != 200 {
+		t.Fatalf("like post: %d", st)
+	}
+	if st, _ := req(t, app, "POST", "/api/onsave/help/"+post+"/close", "bob", ""); st != 404 {
+		t.Fatalf("bob closes: %d", st)
+	}
+	if st, _ := req(t, app, "POST", "/api/onsave/help/"+post+"/close", "alice", ""); st != 200 {
+		t.Fatalf("close: %d", st)
+	}
+	if st, _ := req(t, app, "POST", "/api/onsave/help/"+post+"/close", "alice", ""); st != 409 {
+		t.Fatalf("close twice: %d", st)
+	}
+	if st, _ := req(t, app, "POST", "/api/onsave/help/"+post+"/respond", "carol", `{"name":"Carol"}`); st != 409 {
+		t.Fatalf("respond after close: %d", st)
+	}
+	if it := findItem(feedItems(t, app, "bob", "all"), "help_post"); it["open"] == true {
+		t.Fatalf("still open: %+v", it)
+	}
+	// At most three open at once.
+	for i := 0; i < 3; i++ {
+		if st, _ := req(t, app, "POST", "/api/onsave/help", "alice", `{"owner_name":"Alice","amount":"10","currency":"USD","note":""}`); st != 201 {
+			t.Fatalf("post %d: %d", i, st)
+		}
+	}
+	if st, _ := req(t, app, "POST", "/api/onsave/help", "alice", `{"owner_name":"Alice","amount":"10","currency":"USD","note":""}`); st != 400 {
+		t.Fatalf("fourth open post: %d", st)
+	}
+}
+
+func TestFriendActivityAlerts(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob", "carol", "erin")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	token := g["share_token"].(string)
+	for _, u := range []string{"bob", "carol", "erin"} {
+		req(t, app, "POST", "/api/onsave/join/"+token, u, `{"name":"`+u+`","phone":""}`)
+	}
+	req(t, app, "PUT", "/api/onsave/feed/settings", "alice", `{"visibility":"everyone","show_amounts":false}`)
+	req(t, app, "PUT", "/api/onsave/feed/settings", "erin", `{"visibility":"hide_name","show_amounts":false,"alert_friend_activity":true}`)
+
+	// Alice gives money to someone without an account: Erin (opted in) hears
+	// "Alice gave money to someone"; Carol (not opted in) doesn't; Alice isn't told.
+	req(t, app, "POST", "/api/money/requests", "alice",
+		`{"kind":"gift","owner_name":"Alice","recipients":[{"name":"Tantine"}],"amount":"20","currency":"USD","note":"Pour le marché"}`)
+	m := pushes.waitFor(t, "Alice gave money to someone")
+	if m.Body != "Tap to see it." || !strings.HasPrefix(m.Tag, "friend-r:") { // the note stays hidden: the other person shows as "someone"
+		t.Fatalf("activity alert: %+v", m)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := countTitles(pushes, "gave money"); n != 1 {
+		t.Fatalf("activity alerts: %d", n)
+	}
+
+	// A private gift alerts nobody.
+	req(t, app, "PUT", "/api/onsave/feed/settings", "alice", `{"visibility":"private","show_amounts":false}`)
+	req(t, app, "POST", "/api/money/requests", "alice",
+		`{"kind":"gift","owner_name":"Alice","recipients":[{"name":"Papa"}],"amount":"30","currency":"USD","note":"Secret"}`)
+	time.Sleep(300 * time.Millisecond)
+	if n := countTitles(pushes, "gave money"); n != 1 {
+		t.Fatalf("private gift alerted: %d", n)
+	}
 }

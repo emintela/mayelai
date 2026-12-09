@@ -1,7 +1,9 @@
 package routes
 
 import (
+	"context"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -114,13 +116,15 @@ func registerOnSave(api fiber.Router, d Deps) {
 	})
 	o.Put("/feed/settings", func(c fiber.Ctx) error {
 		var body struct {
-			Visibility  string `json:"visibility"`
-			ShowAmounts bool   `json:"show_amounts"`
+			Visibility    string `json:"visibility"`
+			ShowAmounts   bool   `json:"show_amounts"`
+			AlertHelp     *bool  `json:"alert_friend_help"`
+			AlertActivity *bool  `json:"alert_friend_activity"`
 		}
 		if err := decodeStrict(c, &body); err != nil {
 			return moneyError(c, err)
 		}
-		s, err := d.Money.SetFeedSettings(c.Context(), auth.UserID(c), body.Visibility, body.ShowAmounts)
+		s, err := d.Money.SetFeedSettings(c.Context(), auth.UserID(c), body.Visibility, body.ShowAmounts, body.AlertHelp, body.AlertActivity)
 		if err != nil {
 			return moneyError(c, err)
 		}
@@ -228,6 +232,51 @@ func registerOnSave(api fiber.Router, d Deps) {
 		}
 		return c.JSON(fiber.Map{"ok": true})
 	})
+	// Help requests to friends.
+	//	POST /api/onsave/help                    {owner_name, amount, currency, note}
+	//	POST /api/onsave/help/:id/respond        {name}  → {token}: answer at /r/:token
+	//	POST /api/onsave/help/:id/close
+	o.Post("/help", func(c fiber.Ctx) error {
+		var body money.NewHelpPost
+		if err := decodeStrict(c, &body); err != nil {
+			return moneyError(c, err)
+		}
+		p, tell, err := d.Money.CreateHelpPost(c.Context(), auth.UserID(c), body)
+		if err != nil {
+			return moneyError(c, err)
+		}
+		for _, f := range tell {
+			d.Push.Notify(f, func(lang string) push.Message { return helpPostMessage(p, lang) })
+		}
+		return c.Status(fiber.StatusCreated).JSON(p)
+	})
+	o.Post("/help/:id/respond", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		var body struct {
+			Name string `json:"name"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return moneyError(c, err)
+		}
+		token, err := d.Money.RespondHelpPost(c.Context(), auth.UserID(c), id, body.Name)
+		if err != nil {
+			return moneyError(c, err)
+		}
+		return c.JSON(fiber.Map{"token": token})
+	})
+	o.Post("/help/:id/close", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		if err := d.Money.CloseHelpPost(c.Context(), auth.UserID(c), id); err != nil {
+			return moneyError(c, err)
+		}
+		return c.JSON(fiber.Map{"ok": true})
+	})
 	o.Get("/activity", func(c fiber.Ctx) error {
 		events, err := d.Money.Activity(c.Context(), auth.UserID(c), 60)
 		if err != nil {
@@ -255,4 +304,77 @@ func likeMessage(who string, it *money.FeedItem, lang string) push.Message {
 		URL:   "/onsave/activity",
 		Tag:   "like-" + it.ID,
 	}
+}
+
+// helpPostMessage: "Aimé is asking friends for help", with the amount and note.
+func helpPostMessage(p *money.HelpPost, lang string) push.Message {
+	body := amountText(p.AmountCents, p.Currency, lang)
+	if p.Note != "" {
+		body += " · " + p.Note
+	}
+	return push.Message{
+		Title: pick(lang, p.OwnerName+" is asking friends for help", p.OwnerName+" demande de l'aide à ses amis"),
+		Body:  body,
+		URL:   "/onsave/activity",
+		Tag:   "help-" + p.ID.String(),
+	}
+}
+
+// notifyFriendActivity tells friends who turned on activity alerts about an
+// item that just became visible, worded as each of them may see it. It runs
+// in the background so the person acting doesn't wait.
+func notifyFriendActivity(d Deps, itemID string, involved ...string) {
+	if d.Push == nil || !d.Push.Enabled() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		alerts, err := d.Money.FriendActivityAlerts(ctx, itemID, involved...)
+		if err != nil {
+			return
+		}
+		for u, it := range alerts {
+			it := it
+			d.Push.Notify(u, func(lang string) push.Message { return activityMessage(it, lang) })
+		}
+	}()
+}
+
+func activityMessage(it *money.FeedItem, lang string) push.Message {
+	name := func(n string, hidden, first bool) string {
+		if hidden || n == "" {
+			if first {
+				return pick(lang, "Someone", "Quelqu'un")
+			}
+			return pick(lang, "someone", "quelqu'un")
+		}
+		return n
+	}
+	who, with := it.Who, it.With
+	var title string
+	switch it.Kind {
+	case "borrow":
+		title = pick(lang, name(who, it.WhoHidden, true)+" borrowed from "+name(with, it.WithHidden, false),
+			name(who, it.WhoHidden, true)+" a emprunté à "+name(with, it.WithHidden, false))
+	case "help":
+		title = pick(lang, name(with, it.WithHidden, true)+" helped "+name(who, it.WhoHidden, false),
+			name(with, it.WithHidden, true)+" a aidé "+name(who, it.WhoHidden, false))
+	case "owed":
+		title = pick(lang, name(with, it.WithHidden, true)+" paid "+name(who, it.WhoHidden, false),
+			name(with, it.WithHidden, true)+" a payé "+name(who, it.WhoHidden, false))
+	case "gift":
+		title = pick(lang, name(who, it.WhoHidden, true)+" gave money to "+name(with, it.WithHidden, false),
+			name(who, it.WhoHidden, true)+" a donné de l'argent à "+name(with, it.WithHidden, false))
+	case "repaid":
+		title = pick(lang, name(who, it.WhoHidden, true)+" repaid "+name(with, it.WithHidden, false),
+			name(who, it.WhoHidden, true)+" a remboursé "+name(with, it.WithHidden, false))
+	default:
+		title = pick(lang, "New activity from your friends", "Nouvelle activité de vos amis")
+	}
+	body := it.Note
+	if body == "" {
+		body = pick(lang, "Tap to see it.", "Touchez pour voir.")
+	}
+	return push.Message{Title: title, Body: body, URL: "/onsave/activity", Tag: "friend-" + it.ID}
 }

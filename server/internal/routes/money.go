@@ -324,6 +324,12 @@ func addPayment(d Deps) fiber.Handler {
 		if err != nil {
 			return moneyError(c, err)
 		}
+		// A loan that came from a borrow request, now paid off: "repaid" in the feed.
+		if l.Status == "paid" {
+			if r, err := d.Money.RequestForLoan(c.Context(), id); err == nil {
+				notifyFriendActivity(d, "l:"+r.ID.String(), r.OwnerID(), r.CounterpartyUserID())
+			}
+		}
 		return c.JSON(l)
 	}
 }

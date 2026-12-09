@@ -33,7 +33,7 @@ type FeedComment struct {
 // FindFeedItem returns the item as the person sees it, and the accounts
 // involved in it, or ErrNotFound when they can't see it.
 func (s *Store) FindFeedItem(ctx context.Context, user, itemID string) (*FeedItem, []string, error) {
-	var onlyReq, onlyGroup *uuid.UUID
+	var only feedOnly
 	limit := 5
 	switch {
 	case strings.HasPrefix(itemID, "r:"), strings.HasPrefix(itemID, "l:"):
@@ -41,7 +41,13 @@ func (s *Store) FindFeedItem(ctx context.Context, user, itemID string) (*FeedIte
 		if err != nil {
 			return nil, nil, ErrNotFound
 		}
-		onlyReq = &id
+		only.req = &id
+	case strings.HasPrefix(itemID, "h:"):
+		id, err := uuid.Parse(itemID[2:])
+		if err != nil {
+			return nil, nil, ErrNotFound
+		}
+		only.help = &id
 	case strings.HasPrefix(itemID, "g:"):
 		p := strings.Split(itemID, ":")
 		if len(p) != 5 {
@@ -51,11 +57,11 @@ func (s *Store) FindFeedItem(ctx context.Context, user, itemID string) (*FeedIte
 		if err != nil {
 			return nil, nil, ErrNotFound
 		}
-		onlyGroup, limit = &id, 5000
+		only.group, limit = &id, 5000
 	default:
 		return nil, nil, ErrNotFound
 	}
-	items, parts, err := s.visibleItems(ctx, user, limit, onlyReq, onlyGroup)
+	items, parts, err := s.visibleItems(ctx, user, limit, only)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useUser } from "@clerk/clerk-react";
 import { Check, EyeOff, HandCoins, Heart, Loader2, Lock, MessageCircle, Plus, Send, ShieldCheck, Trash2, Users, X } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
@@ -34,6 +34,7 @@ const FILTERS = [
 function sentenceKey(it) {
   const you = it.who_you ? "You" : it.with_you ? "WithYou" : "";
   if (it.group) return { joined: "fdJoined", paid: "fdPaid", payout: "fdPayout" }[it.kind] + (it.who_you ? "You" : "");
+  if (it.kind === "help_post") return it.who_you ? "fdHelpPostYou" : "fdHelpPost";
   if (it.kind === "gift") return "fdGift" + you;
   if (it.kind === "repaid") return "fdRepaid" + you;
   const base = { borrow: "fdBorrow", help: "fdHelp", owed: "fdOwed" }[it.kind] || "fdOwed";
@@ -85,6 +86,7 @@ const TAG_TONE = {
   borrow: "bg-[#e7f1fb] text-[#1d4f8a] dark:bg-[#1d2a44] dark:text-[#9cc3f0]",
   repaid: "bg-os-money-soft text-os-money",
   help: "bg-[#fbebeb] text-[#8f1d38] dark:bg-[#3a1a24] dark:text-[#f2a5b6]",
+  help_post: "bg-[#fbebeb] text-[#8f1d38] dark:bg-[#3a1a24] dark:text-[#f2a5b6]",
   owed: "bg-os-brand-soft text-os-brand-ink",
   gift: "bg-os-warn-soft text-os-warn",
   group: "bg-os-money-soft text-os-money",
@@ -105,7 +107,7 @@ function Sheet({ title, onClose, children }) {
         role="dialog"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className="onsave mx-auto w-full max-w-lg space-y-3 rounded-t-[28px] bg-os-bg px-5 pt-3"
+        className="onsave mx-auto max-h-[92dvh] w-full max-w-lg space-y-3 overflow-y-auto rounded-t-[28px] bg-os-bg px-5 pt-3"
         style={{ paddingBottom: "max(env(safe-area-inset-bottom), 20px)" }}
       >
         <span className="mx-auto block h-1.5 w-10 rounded-full bg-os-line" />
@@ -151,13 +153,17 @@ export function PrivacySheet({ settings, onClose, onSaved }) {
   const api = useApi();
   const [vis, setVis] = useState(settings?.visibility || "hide_name");
   const [amounts, setAmounts] = useState(!!settings?.show_amounts);
+  const [alertHelp, setAlertHelp] = useState(settings?.alert_friend_help !== false);
+  const [alertActivity, setAlertActivity] = useState(!!settings?.alert_friend_activity);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const save = async () => {
     setBusy(true);
     setError(null);
     try {
-      onSaved(await api.saveFeedSettings({ visibility: vis, show_amounts: amounts }));
+      onSaved(
+        await api.saveFeedSettings({ visibility: vis, show_amounts: amounts, alert_friend_help: alertHelp, alert_friend_activity: alertActivity })
+      );
       onClose();
     } catch (e) {
       setError(errorText(e));
@@ -187,6 +193,19 @@ export function PrivacySheet({ settings, onClose, onSaved }) {
           className="h-6 w-11 shrink-0 cursor-pointer accent-[#0b7a55]"
         />
       </label>
+      <h3 className="pt-1 text-xs font-semibold uppercase tracking-[0.08em] text-os-muted">{t("fdAlerts")}</h3>
+      {[
+        ["fdAlertHelp", "fdAlertHelpBody", alertHelp, setAlertHelp],
+        ["fdAlertActivity", "fdAlertActivityBody", alertActivity, setAlertActivity],
+      ].map(([title, body, on, set]) => (
+        <label key={title} className="flex items-center gap-3 rounded-2xl border border-os-line bg-os-card p-3.5">
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold">{t(title)}</span>
+            <span className="block text-[13px] text-os-muted">{t(body)}</span>
+          </span>
+          <input type="checkbox" role="switch" checked={on} onChange={(e) => set(e.target.checked)} className="h-6 w-11 shrink-0 cursor-pointer accent-[#5a3fd4]" />
+        </label>
+      ))}
       <ErrorNote>{error}</ErrorNote>
       <button type="button" onClick={save} disabled={busy} className={cn(btnBrand, "w-full")}>
         {t("fdSave")}
@@ -373,6 +392,7 @@ function Leading({ it }) {
       .join("");
     return <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-os-deep text-[13px] font-extrabold text-white">{initials}</span>;
   }
+  if (it.kind === "help_post") return <Avatar name={it.who} size={44} />;
   // The other side when it's you, else the person who acted.
   const showWith = it.who_you || (it.who_hidden && !it.with_hidden);
   const name = showWith ? it.with : it.who;
@@ -386,7 +406,43 @@ function Leading({ it }) {
   return <Avatar name={name} size={44} />;
 }
 
-function FeedRow({ it, onPrivacy, onLike, onComments }) {
+function HelpPostBox({ it, onHelp, onClose }) {
+  const t = useT();
+  const lang = useLang();
+  const goal = it.amount_cents || 0;
+  const raised = it.raised_cents || 0;
+  const pct = goal ? Math.min(100, Math.round((raised / goal) * 100)) : 0;
+  return (
+    <div className="space-y-2 pb-2 pl-[68px] pr-4">
+      <div className="flex items-baseline justify-between gap-2 text-[13px]">
+        <span className="font-semibold">{t("fdRaised", { raised: money(raised, it.currency, lang), goal: money(goal, it.currency, lang) })}</span>
+        <span className="text-os-muted">{it.open ? (it.helpers ? t("fdHelpers", { n: it.helpers }) : "") : t("fdClosed")}</span>
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-os-line-soft">
+        <div className="h-full rounded-full bg-[#8f1d38]" style={{ width: `${pct}%` }} />
+      </div>
+      {it.open && !it.mine && (
+        <div className="flex gap-2 pt-1">
+          <button type="button" onClick={() => onHelp(it)} className="inline-flex h-10 flex-1 items-center justify-center rounded-full bg-os-btn text-sm font-bold text-white">
+            {it.link ? t("fdYourAnswer") : t("fdHelpBtn")}
+          </button>
+          {!it.link && (
+            <button type="button" onClick={() => onHelp(it)} className="inline-flex h-10 flex-1 items-center justify-center rounded-full border border-os-line bg-os-card text-sm font-semibold">
+              {t("osmLendInstead")}
+            </button>
+          )}
+        </div>
+      )}
+      {it.open && it.mine && (
+        <button type="button" onClick={() => onClose(it)} className="inline-flex h-9 items-center rounded-full border border-os-line bg-os-card px-4 text-[13px] font-semibold text-os-muted hover:text-os-ink">
+          {t("fdClosePost")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function FeedRow({ it, onPrivacy, onLike, onComments, onHelp, onClosePost }) {
   const t = useT();
   const lang = useLang();
   const dir = direction(it);
@@ -399,7 +455,7 @@ function FeedRow({ it, onPrivacy, onLike, onComments }) {
           <span className="min-w-0 flex-1 text-[15px] leading-snug">
             <Sentence it={it} />
           </span>
-          {it.amount_cents != null && (
+          {it.amount_cents != null && it.kind !== "help_post" && (
             <span className={cn("shrink-0 whitespace-nowrap text-[15px] font-bold", dir > 0 ? "text-os-money" : dir < 0 ? "text-os-ink" : "text-os-muted")}>
               {dir > 0 ? "+" : dir < 0 ? "−" : ""}
               {money(it.amount_cents, it.currency, lang)}
@@ -420,13 +476,14 @@ function FeedRow({ it, onPrivacy, onLike, onComments }) {
   const Icon = VIS_ICON[it.privacy] || ShieldCheck;
   return (
     <li className="border-b border-os-line-soft last:border-b-0">
-      {it.link ? (
+      {it.link && it.kind !== "help_post" ? (
         <Link to={it.link} className="flex gap-3 px-4 pb-2 pt-3.5 transition hover:bg-os-line-soft">
           {body}
         </Link>
       ) : (
         <div className="flex gap-3 px-4 pb-2 pt-3.5">{body}</div>
       )}
+      {it.kind === "help_post" && <HelpPostBox it={it} onHelp={onHelp} onClose={onClosePost} />}
       <div className="flex items-center gap-1 pb-2 pl-[68px] pr-4">
         <button
           type="button"
@@ -470,6 +527,7 @@ export default function Activity() {
   const t = useT();
   const { user } = useUser();
   const myName = user?.firstName || "";
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState("all");
   const [feed, setFeed] = useState(null);
@@ -518,6 +576,25 @@ export default function Activity() {
         .catch(() => patch(it.id, (x) => ({ ...x, liked: it.liked, likes: it.likes })));
     },
     [api, patch, myName]
+  );
+  const help = useCallback(
+    (it) => {
+      if (it.link) return navigate(it.link);
+      api
+        .respondHelpPost(it.help_post_id, myName)
+        .then((r) => navigate(`/r/${r.token}`))
+        .catch((e) => setError(errorText(e)));
+    },
+    [api, myName, navigate]
+  );
+  const closePost = useCallback(
+    (it) => {
+      api
+        .closeHelpPost(it.help_post_id)
+        .then(load)
+        .catch((e) => setError(errorText(e)));
+    },
+    [api, load]
   );
   const countComments = useCallback((d) => commentsFor && patch(commentsFor.id, (x) => ({ ...x, comments: Math.max(0, (x.comments || 0) + d) })), [commentsFor, patch]);
   const settings = feed?.settings;
@@ -572,7 +649,7 @@ export default function Activity() {
       {items.length > 0 && (
         <ul className={cn(card, "overflow-hidden")}>
           {items.map((it) => (
-            <FeedRow key={it.id} it={it} onPrivacy={setItemPriv} onLike={like} onComments={setCommentsFor} />
+            <FeedRow key={it.id} it={it} onPrivacy={setItemPriv} onLike={like} onComments={setCommentsFor} onHelp={help} onClosePost={closePost} />
           ))}
         </ul>
       )}

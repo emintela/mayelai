@@ -34,13 +34,22 @@ var FeedVisibilities = map[string]bool{"everyone": true, "hide_name": true, "pri
 type FeedSettings struct {
 	Visibility  string `json:"visibility"`
 	ShowAmounts bool   `json:"show_amounts"`
-	Chosen      bool   `json:"chosen"` // the person saved a choice (otherwise the defaults apply)
+	// Alerts: friends asking for help (on by default), friends' other new activity (off).
+	AlertHelp     bool `json:"alert_friend_help"`
+	AlertActivity bool `json:"alert_friend_activity"`
+	Chosen        bool `json:"chosen"` // the person saved a choice (otherwise the defaults apply)
 }
 
+func defaultFeedSettings() FeedSettings {
+	return FeedSettings{Visibility: defaultFeedVisibility, AlertHelp: true}
+}
+
+const feedSettingsCols = `visibility, show_amounts, alert_friend_help, alert_friend_activity`
+
 func (s *Store) FeedSettings(ctx context.Context, user string) (FeedSettings, error) {
-	fs := FeedSettings{Visibility: defaultFeedVisibility}
-	err := s.pool.QueryRow(ctx, `SELECT visibility, show_amounts FROM onsave_feed_settings WHERE user_id = $1`, user).
-		Scan(&fs.Visibility, &fs.ShowAmounts)
+	fs := defaultFeedSettings()
+	err := s.pool.QueryRow(ctx, `SELECT `+feedSettingsCols+` FROM onsave_feed_settings WHERE user_id = $1`, user).
+		Scan(&fs.Visibility, &fs.ShowAmounts, &fs.AlertHelp, &fs.AlertActivity)
 	if err == pgx.ErrNoRows {
 		return fs, nil
 	}
@@ -51,18 +60,31 @@ func (s *Store) FeedSettings(ctx context.Context, user string) (FeedSettings, er
 	return fs, nil
 }
 
-func (s *Store) SetFeedSettings(ctx context.Context, user, visibility string, showAmounts bool) (FeedSettings, error) {
+// SetFeedSettings saves the person's choices; a nil alert keeps its current value.
+func (s *Store) SetFeedSettings(ctx context.Context, user, visibility string, showAmounts bool, alertHelp, alertActivity *bool) (FeedSettings, error) {
 	if !FeedVisibilities[visibility] {
 		return FeedSettings{}, invalid("Choose who can see your activity.")
 	}
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO onsave_feed_settings (user_id, visibility, show_amounts) VALUES ($1, $2, $3)
-		ON CONFLICT (user_id) DO UPDATE SET visibility = $2, show_amounts = $3, updated_at = now()`,
-		user, visibility, showAmounts)
+	fs, err := s.FeedSettings(ctx, user)
 	if err != nil {
 		return FeedSettings{}, err
 	}
-	return FeedSettings{Visibility: visibility, ShowAmounts: showAmounts, Chosen: true}, nil
+	fs.Visibility, fs.ShowAmounts, fs.Chosen = visibility, showAmounts, true
+	if alertHelp != nil {
+		fs.AlertHelp = *alertHelp
+	}
+	if alertActivity != nil {
+		fs.AlertActivity = *alertActivity
+	}
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO onsave_feed_settings (user_id, `+feedSettingsCols+`) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (user_id) DO UPDATE SET visibility = $2, show_amounts = $3, alert_friend_help = $4,
+			alert_friend_activity = $5, updated_at = now()`,
+		user, fs.Visibility, fs.ShowAmounts, fs.AlertHelp, fs.AlertActivity)
+	if err != nil {
+		return FeedSettings{}, err
+	}
+	return fs, nil
 }
 
 // SetRequestFeed sets how the person appears on one request ("" = their setting).
@@ -90,7 +112,7 @@ func (s *Store) SetRequestFeed(ctx context.Context, user string, id uuid.UUID, v
 // it and With the other person; the app words the sentence from Kind+Done.
 type FeedItem struct {
 	ID          string     `json:"id"`
-	Kind        string     `json:"kind"` // borrow, help, owed, gift, repaid | joined, paid, payout
+	Kind        string     `json:"kind"` // borrow, help, owed, gift, repaid | joined, paid, payout | help_post
 	Done        bool       `json:"done"` // requests: money moved
 	Status      string     `json:"status,omitempty"`
 	Who         string     `json:"who"`
@@ -112,6 +134,11 @@ type FeedItem struct {
 	RequestID   *uuid.UUID `json:"request_id,omitempty"` // yours to set privacy on
 	Privacy     string     `json:"privacy,omitempty"`    // how you appear on it to others
 	PrivacyOwn  bool       `json:"privacy_own"`          // set on this item (not your default)
+	// Help requests to friends (kind "help_post").
+	HelpPostID  *uuid.UUID `json:"help_post_id,omitempty"`
+	RaisedCents *int64     `json:"raised_cents,omitempty"`
+	Helpers     int        `json:"helpers,omitempty"`
+	Open        bool       `json:"open,omitempty"`
 	Likes       int        `json:"likes"`
 	Liked       bool       `json:"liked"` // you liked it
 	Comments    int        `json:"comments"`
@@ -141,7 +168,7 @@ func (s *Store) Feed(ctx context.Context, user, filter string, limit int) ([]Fee
 	if !FeedFilters[filter] {
 		filter = "all"
 	}
-	out, _, err := s.visibleItems(ctx, user, limit, nil, nil)
+	out, _, err := s.visibleItems(ctx, user, limit, feedOnly{})
 	if err != nil {
 		return nil, err
 	}
@@ -175,18 +202,24 @@ func (s *Store) Feed(ctx context.Context, user, filter string, limit int) ([]Fee
 
 // visibleItems builds the items the person may see, optionally for one request
 // or one group only. parts maps each item to the accounts involved in it.
-func (s *Store) visibleItems(ctx context.Context, user string, limit int, onlyReq, onlyGroup *uuid.UUID) ([]FeedItem, map[string][]string, error) {
+func (s *Store) visibleItems(ctx context.Context, user string, limit int, only feedOnly) ([]FeedItem, map[string][]string, error) {
 	var reqs []feedReq
-	var groupItems []FeedItem
-	var groupUsers []string
+	var groupItems, helpItems []FeedItem
+	var groupUsers, helpOwners []string
 	var err error
-	if onlyGroup == nil {
-		if reqs, err = s.feedRequests(ctx, user, limit, onlyReq); err != nil {
+	all := only.req == nil && only.group == nil && only.help == nil
+	if all || only.req != nil {
+		if reqs, err = s.feedRequests(ctx, user, limit, only.req); err != nil {
 			return nil, nil, err
 		}
 	}
-	if onlyReq == nil {
-		if groupItems, groupUsers, err = s.feedGroupEvents(ctx, user, limit, onlyGroup); err != nil {
+	if all || only.group != nil {
+		if groupItems, groupUsers, err = s.feedGroupEvents(ctx, user, limit, only.group); err != nil {
+			return nil, nil, err
+		}
+	}
+	if all || only.help != nil {
+		if helpItems, helpOwners, err = s.feedHelpPosts(ctx, user, limit, only.help); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -235,17 +268,24 @@ func (s *Store) visibleItems(ctx context.Context, user string, limit int, onlyRe
 		}
 		out = append(out, it)
 	}
+	for i, it := range helpItems {
+		parts[it.ID] = []string{helpOwners[i]}
+		out = append(out, it)
+	}
 	return out, parts, nil
 }
+
+// feedOnly narrows visibleItems to one request, group or help request.
+type feedOnly struct{ req, group, help *uuid.UUID }
 
 func (s *Store) feedSettingsFor(ctx context.Context, ids map[string]bool) (map[string]FeedSettings, error) {
 	list := make([]string, 0, len(ids))
 	out := make(map[string]FeedSettings, len(ids))
 	for id := range ids {
 		list = append(list, id)
-		out[id] = FeedSettings{Visibility: defaultFeedVisibility}
+		out[id] = defaultFeedSettings()
 	}
-	rows, err := s.pool.Query(ctx, `SELECT user_id, visibility, show_amounts FROM onsave_feed_settings WHERE user_id = ANY($1)`, list)
+	rows, err := s.pool.Query(ctx, `SELECT user_id, `+feedSettingsCols+` FROM onsave_feed_settings WHERE user_id = ANY($1)`, list)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +293,7 @@ func (s *Store) feedSettingsFor(ctx context.Context, ids map[string]bool) (map[s
 	for rows.Next() {
 		var id string
 		fs := FeedSettings{Chosen: true}
-		if err := rows.Scan(&id, &fs.Visibility, &fs.ShowAmounts); err != nil {
+		if err := rows.Scan(&id, &fs.Visibility, &fs.ShowAmounts, &fs.AlertHelp, &fs.AlertActivity); err != nil {
 			return nil, err
 		}
 		out[id] = fs
