@@ -394,6 +394,21 @@ func TestHelpPosts(t *testing.T) {
 		t.Fatalf("after help: %+v", it)
 	}
 
+	// A comment on the post alerts Alice (not the commenter).
+	before := countTitles(pushes, "commented on your help request")
+	if st, _ := req(t, app, "POST", "/api/onsave/feed/comments", "bob", `{"item":"h:`+post+`","body":"Courage Alice!","author_name":"Bob"}`); st != 201 {
+		t.Fatalf("comment on post: %d", st)
+	}
+	cm := pushes.waitFor(t, "Bob commented on your help request")
+	if cm.Body != "Courage Alice!" || cm.URL != "/onsave/activity" {
+		t.Fatalf("comment alert: %+v", cm)
+	}
+	req(t, app, "POST", "/api/onsave/feed/comments", "alice", `{"item":"h:`+post+`","body":"Merci Bob","author_name":"Alice"}`)
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "commented on your help request") - before; n != 1 {
+		t.Fatalf("comment alerts: %d", n)
+	}
+
 	// Likes work on posts; closing stops new answers.
 	if st, _ := req(t, app, "PUT", "/api/onsave/feed/like", "bob", `{"item":"h:`+post+`","liked":true}`); st != 200 {
 		t.Fatalf("like post: %d", st)

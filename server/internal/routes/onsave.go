@@ -212,8 +212,12 @@ func registerOnSave(api fiber.Router, d Deps) {
 				if name == "" {
 					name = pick(lang, "Someone", "Quelqu'un")
 				}
+				title := pick(lang, name+" commented on your activity", name+" a commenté votre activité")
+				if strings.HasPrefix(body.Item, "h:") {
+					title = pick(lang, name+" commented on your help request", name+" a commenté votre demande d'aide")
+				}
 				return push.Message{
-					Title: pick(lang, name+" commented on your activity", name+" a commenté votre activité"),
+					Title: title,
 					Body:  text,
 					URL:   "/onsave/activity",
 					Tag:   "feed-" + body.Item,
