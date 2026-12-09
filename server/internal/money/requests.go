@@ -65,6 +65,7 @@ type Request struct {
 	ThanksNote           string     `json:"thanks_note"`
 	SplitID              *uuid.UUID `json:"split_id"`
 	LoanID               *uuid.UUID `json:"loan_id"`
+	HelpPostID           *uuid.UUID `json:"help_post_id"` // answered from a help request to friends
 	ShareToken           string     `json:"share_token"`
 	RespondedAt          *time.Time `json:"responded_at"`
 	SentAt               *time.Time `json:"sent_at"`
@@ -93,7 +94,7 @@ func (r *Request) Open() bool {
 const reqCols = `id, owner_id, owner_name, kind, counterparty_name, counterparty_phone, counterparty_user_id,
 	amount_cents, currency, note, due_on, status, counter_amount_cents, counter_due_on, response_note,
 	method, thanks_note, split_id, loan_id, share_token, responded_at, sent_at, received_at, created_at, updated_at,
-	interest_kind, interest_value, counter_interest_kind, counter_interest_value, counter_as_loan`
+	interest_kind, interest_value, counter_interest_kind, counter_interest_value, counter_as_loan, help_post_id`
 
 func scanRequest(row pgx.Row) (*Request, error) {
 	var r Request
@@ -103,7 +104,7 @@ func scanRequest(row pgx.Row) (*Request, error) {
 		&r.AmountCents, &r.Currency, &r.Note, &due, &r.Status, &r.CounterAmountCents, &counterDue, &r.ResponseNote,
 		&r.Method, &r.ThanksNote, &r.SplitID, &r.LoanID, &r.ShareToken, &r.RespondedAt, &r.SentAt, &r.ReceivedAt,
 		&r.CreatedAt, &r.UpdatedAt,
-		&r.Interest.Kind, &r.Interest.Value, &r.CounterInterest.Kind, &r.CounterInterest.Value, &r.CounterAsLoan)
+		&r.Interest.Kind, &r.Interest.Value, &r.CounterInterest.Kind, &r.CounterInterest.Value, &r.CounterAsLoan, &r.HelpPostID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

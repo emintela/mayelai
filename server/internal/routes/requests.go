@@ -234,7 +234,15 @@ func registerPublicRequests(app *fiber.App, d Deps, ipLimit fiber.Handler) {
 		if err != nil {
 			return moneyError(c, err)
 		}
-		d.Push.Notify(r.OwnerID(), func(lang string) push.Message { return replyMessage(r, action, lang) })
+		// A friend answering a help request to friends: "Bob helped with $150 on
+		// your help request". A friend saying no isn't announced.
+		if r.HelpPostID != nil {
+			if action != "decline" {
+				d.Push.Notify(r.OwnerID(), func(lang string) push.Message { return helpReplyMessage(r, action, lang) })
+			}
+		} else {
+			d.Push.Notify(r.OwnerID(), func(lang string) push.Message { return replyMessage(r, action, lang) })
+		}
 		if action == "sent" || action == "received" {
 			notifyFriendActivity(d, "r:"+r.ID.String(), r.OwnerID(), r.CounterpartyUserID())
 		}
@@ -350,6 +358,45 @@ func replyMessage(r *money.Request, action, lang string) push.Message {
 	case "received":
 		msg.Title = pick(lang, who+" received your "+a, who+" a bien reçu vos "+a)
 		msg.Body = r.ThanksNote
+	}
+	if msg.Body == "" {
+		msg.Body = "onSave"
+	}
+	return msg
+}
+
+// helpReplyMessage: to the owner of a help request to friends, when a friend answers.
+func helpReplyMessage(r *money.Request, action, lang string) push.Message {
+	cents := r.AmountCents
+	if r.CounterAmountCents != nil {
+		cents = *r.CounterAmountCents
+	}
+	a, who := amountText(cents, r.Currency, lang), r.CounterpartyName
+	msg := push.Message{URL: "/onsave/money/requests/" + r.ID.String(), Tag: "req-" + r.ID.String(), Body: r.ResponseNote}
+	switch action {
+	case "accept":
+		msg.Title = pick(lang, who+" will help with "+a+" on your help request", who+" va vous aider avec "+a+" pour votre demande d'aide")
+		if msg.Body == "" {
+			msg.Body = pick(lang, "They'll let you know when it's sent.", "Vous serez prévenu quand ce sera envoyé.")
+		}
+	case "counter":
+		if r.CounterAsLoan {
+			msg.Title = pick(lang, who+" can lend you "+a+" for your help request", who+" peut vous prêter "+a+" pour votre demande d'aide")
+		} else {
+			msg.Title = pick(lang, who+" offers "+a+" for your help request", who+" propose "+a+" pour votre demande d'aide")
+		}
+		if msg.Body == "" {
+			msg.Body = pick(lang, "Tap to accept.", "Touchez pour accepter.")
+		}
+	case "sent":
+		msg.Title = pick(lang, who+" helped with "+a+" on your help request", who+" vous a aidé avec "+a+" pour votre demande d'aide")
+		via := ""
+		if r.Method != "" {
+			via = pick(lang, " by "+r.Method, " par "+r.Method)
+		}
+		msg.Body = pick(lang, "Sent"+via+". Confirm when you receive it.", "Envoyé"+via+". Confirmez à la réception.")
+	default:
+		return replyMessage(r, action, lang)
 	}
 	if msg.Body == "" {
 		msg.Body = "onSave"

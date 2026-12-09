@@ -382,6 +382,9 @@ func TestHelpPosts(t *testing.T) {
 		t.Fatalf("bob's request: %+v", pr)
 	}
 	req(t, app, "POST", pub+"/counter", "", `{"amount":"150","note":"I can do 150"}`)
+	if m := pushes.waitFor(t, "Bob offers $150 for your help request"); m.Body != "I can do 150" {
+		t.Fatalf("offer alert: %+v", m)
+	}
 	_, mine := req(t, app, "GET", "/api/money/requests", "alice", "")
 	var reqID string
 	for _, x := range mine["mine"].([]any) {
@@ -389,6 +392,9 @@ func TestHelpPosts(t *testing.T) {
 	}
 	req(t, app, "POST", "/api/money/requests/"+reqID+"/accept_counter", "alice", "")
 	req(t, app, "POST", pub+"/sent", "", `{"method":"Zelle"}`)
+	if m := pushes.waitFor(t, "Bob helped with $150 on your help request"); m.Body != "Sent by Zelle. Confirm when you receive it." {
+		t.Fatalf("helped alert: %+v", m)
+	}
 	it = findItem(feedItems(t, app, "bob", "friends"), "help_post")
 	if it["raised_cents"].(float64) != 15000 || it["helpers"].(float64) != 1 || it["link"] != "/r/"+tok {
 		t.Fatalf("after help: %+v", it)
