@@ -112,25 +112,36 @@ func (s *Store) attachSocial(ctx context.Context, user string, items []FeedItem)
 	return rows.Err()
 }
 
-// SetLike likes or unlikes an item; returns its like count and whether you like it.
-func (s *Store) SetLike(ctx context.Context, user, itemID string, liked bool) (int, bool, error) {
-	if _, _, err := s.FindFeedItem(ctx, user, itemID); err != nil {
-		return 0, false, err
-	}
-	var err error
-	if liked {
-		_, err = s.pool.Exec(ctx, `INSERT INTO onsave_feed_likes (item_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, itemID, user)
-	} else {
-		_, err = s.pool.Exec(ctx, `DELETE FROM onsave_feed_likes WHERE item_id = $1 AND user_id = $2`, itemID, user)
-	}
+// LikeResult is the item's like count after a change. Fresh is set when this
+// was a new like (to tell the people involved); Parts lists them.
+type LikeResult struct {
+	Likes int
+	Liked bool
+	Fresh bool
+	Item  *FeedItem
+	Parts []string
+}
+
+// SetLike likes or unlikes an item the person can see.
+func (s *Store) SetLike(ctx context.Context, user, itemID string, liked bool) (*LikeResult, error) {
+	item, parts, err := s.FindFeedItem(ctx, user, itemID)
 	if err != nil {
-		return 0, false, err
+		return nil, err
 	}
-	var n int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM onsave_feed_likes WHERE item_id = $1`, itemID).Scan(&n); err != nil {
-		return 0, false, err
+	res := &LikeResult{Liked: liked, Item: item, Parts: parts}
+	if liked {
+		tag, err := s.pool.Exec(ctx, `INSERT INTO onsave_feed_likes (item_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, itemID, user)
+		if err != nil {
+			return nil, err
+		}
+		res.Fresh = tag.RowsAffected() == 1
+	} else if _, err := s.pool.Exec(ctx, `DELETE FROM onsave_feed_likes WHERE item_id = $1 AND user_id = $2`, itemID, user); err != nil {
+		return nil, err
 	}
-	return n, liked, nil
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM onsave_feed_likes WHERE item_id = $1`, itemID).Scan(&res.Likes); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 func contains(list []string, v string) bool {

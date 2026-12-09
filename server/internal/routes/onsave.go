@@ -1,9 +1,12 @@
 package routes
 
 import (
+	"strings"
+
 	"github.com/gofiber/fiber/v3"
 
 	"mayelai/server/internal/auth"
+	"mayelai/server/internal/money"
 	"mayelai/server/internal/push"
 )
 
@@ -140,23 +143,39 @@ func registerOnSave(api fiber.Router, d Deps) {
 		return c.JSON(fiber.Map{"ok": true})
 	})
 	// Likes and comments (only on items the person can see).
-	//	PUT    /api/onsave/feed/like              {item, liked}
+	//	PUT    /api/onsave/feed/like              {item, liked, author_name}
 	//	GET    /api/onsave/feed/comments?item=…
 	//	POST   /api/onsave/feed/comments          {item, body, author_name}
 	//	DELETE /api/onsave/feed/comments/:id
 	o.Put("/feed/like", func(c fiber.Ctx) error {
 		var body struct {
-			Item  string `json:"item"`
-			Liked bool   `json:"liked"`
+			Item       string `json:"item"`
+			Liked      bool   `json:"liked"`
+			AuthorName string `json:"author_name"`
 		}
 		if err := decodeStrict(c, &body); err != nil {
 			return moneyError(c, err)
 		}
-		n, liked, err := d.Money.SetLike(c.Context(), auth.UserID(c), body.Item, body.Liked)
+		user := auth.UserID(c)
+		res, err := d.Money.SetLike(c.Context(), user, body.Item, body.Liked)
 		if err != nil {
 			return moneyError(c, err)
 		}
-		return c.JSON(fiber.Map{"likes": n, "liked": liked})
+		// A new like tells the people involved. Alerts share a tag per item, so a
+		// newer like replaces the older one on their phone instead of piling up.
+		if res.Fresh {
+			who := strings.TrimSpace(body.AuthorName)
+			if len([]rune(who)) > 80 {
+				who = string([]rune(who)[:80])
+			}
+			for _, p := range res.Parts {
+				if p == user {
+					continue
+				}
+				d.Push.Notify(p, func(lang string) push.Message { return likeMessage(who, res.Item, lang) })
+			}
+		}
+		return c.JSON(fiber.Map{"likes": res.Likes, "liked": res.Liked})
 	})
 	o.Get("/feed/comments", func(c fiber.Ctx) error {
 		list, err := d.Money.Comments(c.Context(), auth.UserID(c), c.Query("item"))
@@ -216,4 +235,24 @@ func registerOnSave(api fiber.Router, d Deps) {
 		}
 		return c.JSON(fiber.Map{"events": events})
 	})
+}
+
+// likeMessage: "Carol liked your activity", with what it was about.
+func likeMessage(who string, it *money.FeedItem, lang string) push.Message {
+	if who == "" {
+		who = pick(lang, "Someone", "Quelqu'un")
+	}
+	body := pick(lang, "Tap to see it.", "Touchez pour voir.")
+	switch {
+	case it.Note != "":
+		body = it.Note
+	case it.Group && it.GroupName != "":
+		body = it.GroupName
+	}
+	return push.Message{
+		Title: pick(lang, who+" liked your activity", who+" a aimé votre activité"),
+		Body:  body,
+		URL:   "/onsave/activity",
+		Tag:   "like-" + it.ID,
+	}
 }

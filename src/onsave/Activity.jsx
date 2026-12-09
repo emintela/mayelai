@@ -468,6 +468,8 @@ function FeedRow({ it, onPrivacy, onLike, onComments }) {
 export default function Activity() {
   const api = useApi();
   const t = useT();
+  const { user } = useUser();
+  const myName = user?.firstName || "";
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState("all");
   const [feed, setFeed] = useState(null);
@@ -511,11 +513,11 @@ export default function Activity() {
       const liked = !it.liked;
       patch(it.id, (x) => ({ ...x, liked, likes: Math.max(0, (x.likes || 0) + (liked ? 1 : -1)) }));
       api
-        .likeItem(it.id, liked)
+        .likeItem(it.id, liked, myName)
         .then((r) => patch(it.id, (x) => ({ ...x, liked: r.liked, likes: r.likes })))
         .catch(() => patch(it.id, (x) => ({ ...x, liked: it.liked, likes: it.likes })));
     },
-    [api, patch]
+    [api, patch, myName]
   );
   const countComments = useCallback((d) => commentsFor && patch(commentsFor.id, (x) => ({ ...x, comments: Math.max(0, (x.comments || 0) + d) })), [commentsFor, patch]);
   const settings = feed?.settings;

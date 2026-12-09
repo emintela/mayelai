@@ -2,6 +2,7 @@ package routes
 
 import (
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -240,4 +241,55 @@ func TestFeedLikesComments(t *testing.T) {
 	if st, _ := req(t, app, "PUT", "/api/onsave/feed/like", "dave", `{"item":"`+joined["id"].(string)+`","liked":true}`); st != 404 {
 		t.Fatalf("outsider group like: %d", st)
 	}
+}
+
+func TestFeedLikeAlerts(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	for _, u := range []string{"alice", "bob", "carol"} {
+		body := `{"lang":"en","subscription":{"endpoint":"https://push.example/` + u + `","keys":{"p256dh":"BNcR","auth":"tBHI"}}}`
+		if st, _ := req(t, app, "POST", "/api/push/subscribe", u, body); st != 200 {
+			t.Fatalf("subscribe %s: %d", u, st)
+		}
+	}
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	token := g["share_token"].(string)
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	req(t, app, "POST", "/api/onsave/join/"+token, "carol", `{"name":"Carol","phone":""}`)
+	req(t, app, "PUT", "/api/onsave/feed/settings", "alice", `{"visibility":"everyone","show_amounts":false}`)
+	req(t, app, "PUT", "/api/onsave/feed/settings", "bob", `{"visibility":"everyone","show_amounts":false}`)
+	_, out := req(t, app, "POST", "/api/money/requests", "alice",
+		`{"kind":"gift","owner_name":"Alice","recipients":[{"name":"Bob"}],"amount":"20","currency":"USD","note":"Bon anniversaire"}`)
+	r := out["requests"].([]any)[0].(map[string]any)
+	req(t, app, "POST", "/api/money/requests/claim", "bob", `{"token":"`+r["share_token"].(string)+`"}`)
+	item := "r:" + r["id"].(string)
+	before := len(pushes.all())
+
+	// Carol likes Alice's gift to Bob: Alice and Bob are told, Carol isn't.
+	req(t, app, "PUT", "/api/onsave/feed/like", "carol", `{"item":"`+item+`","liked":true,"author_name":"Carol"}`)
+	m := pushes.waitFor(t, "Carol liked your activity")
+	if m.Body != "Bon anniversaire" || m.URL != "/onsave/activity" || m.Tag != "like-"+item {
+		t.Fatalf("like alert: %+v", m)
+	}
+	waitCount := func(n int) {
+		t.Helper()
+		for i := 0; i < 100 && len(pushes.all())-before < n; i++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+		time.Sleep(100 * time.Millisecond)
+		if got := len(pushes.all()) - before; got != n {
+			t.Fatalf("alerts: got %d, want %d: %+v", got, n, pushes.all()[before:])
+		}
+	}
+	waitCount(2) // alice and bob
+
+	// Liking again while liked sends nothing; your own like doesn't alert you.
+	req(t, app, "PUT", "/api/onsave/feed/like", "carol", `{"item":"`+item+`","liked":true,"author_name":"Carol"}`)
+	req(t, app, "PUT", "/api/onsave/feed/like", "alice", `{"item":"`+item+`","liked":true,"author_name":"Alice"}`)
+	waitCount(3) // only bob hears about Alice's like
+	if pushes.all()[len(pushes.all())-1].Title != "Alice liked your activity" {
+		t.Fatalf("last alert: %+v", pushes.all()[len(pushes.all())-1])
+	}
+	// Unliking sends nothing.
+	req(t, app, "PUT", "/api/onsave/feed/like", "carol", `{"item":"`+item+`","liked":false}`)
+	waitCount(3)
 }

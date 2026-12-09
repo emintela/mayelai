@@ -85,7 +85,7 @@ export function useApi() {
       feedSettings: () => request("get", "/api/onsave/feed/settings"),
       saveFeedSettings: (body) => request("put", "/api/onsave/feed/settings", { data: body }),
       setRequestFeed: (id, visibility) => request("put", `/api/onsave/feed/requests/${id}`, { data: { visibility } }),
-      likeItem: (item, liked) => request("put", "/api/onsave/feed/like", { data: { item, liked } }),
+      likeItem: (item, liked, authorName = "") => request("put", "/api/onsave/feed/like", { data: { item, liked, author_name: authorName } }),
       feedComments: (item) => request("get", `/api/onsave/feed/comments?item=${encodeURIComponent(item)}`),
       addFeedComment: (item, body, authorName) => request("post", "/api/onsave/feed/comments", { data: { item, body, author_name: authorName } }),
       deleteFeedComment: (id) => request("delete", `/api/onsave/feed/comments/${id}`),
