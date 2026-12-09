@@ -837,3 +837,93 @@ func TestGroupCommentAlerts(t *testing.T) {
 		t.Fatalf("organizer alerts: %d", n)
 	}
 }
+
+func TestGroupChat(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	id, token := g["id"].(string), g["share_token"].(string)
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	chat := "/api/onsave/groups/" + id + "/messages"
+	unread := func(user string) float64 {
+		_, out := req(t, app, "GET", "/api/onsave/groups", user, "")
+		return out["groups"].([]any)[0].(map[string]any)["unread_messages"].(float64)
+	}
+
+	// Bob writes; Alice (organizer) is told and sees it unread.
+	st, m := req(t, app, "POST", chat, "bob", `{"body":"  Mbote bandeko!  "}`)
+	if st != 201 || m["author_name"] != "Bob" || m["body"] != "Mbote bandeko!" || m["mine"] != true {
+		t.Fatalf("post: %d %+v", st, m)
+	}
+	bobMsg := m["id"].(string)
+	var a *push.Message
+	for i := 0; i < 100 && a == nil; i++ {
+		for _, x := range pushes.all() {
+			if x.Body == "Bob: Mbote bandeko!" {
+				x := x
+				a = &x
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if a == nil || a.Title != "Likelemba ya ba Ndeko" || a.URL != "/onsave/groups/"+id+"/chat" {
+		t.Fatalf("chat alert: %+v / %+v", a, pushes.all())
+	}
+	if unread("alice") != 1 || unread("bob") != 0 {
+		t.Fatal("unread counts")
+	}
+	_, page := req(t, app, "GET", chat, "alice", "")
+	msgs := page["messages"].([]any)
+	if len(msgs) != 1 || msgs[0].(map[string]any)["mine"] != false || msgs[0].(map[string]any)["can_delete"] != true || page["organizer"] != true {
+		t.Fatalf("alice reads: %+v", page)
+	}
+	if unread("alice") != 0 {
+		t.Fatal("still unread after reading")
+	}
+
+	// Outsiders can't read or write; empty messages are refused.
+	if st, _ := req(t, app, "GET", chat, "dave", ""); st != 404 {
+		t.Fatalf("dave reads: %d", st)
+	}
+	if st, _ := req(t, app, "POST", chat, "dave", `{"body":"hi"}`); st != 404 {
+		t.Fatalf("dave writes: %d", st)
+	}
+	if st, _ := req(t, app, "POST", chat, "bob", `{"body":"   "}`); st != 400 {
+		t.Fatalf("empty: %d", st)
+	}
+
+	// Alice replies (as the organizer's name); Bob can't delete it, Alice can delete Bob's.
+	_, am := req(t, app, "POST", chat, "alice", `{"body":"Mbote Bob"}`)
+	if am["author_name"] != "Eddy" {
+		t.Fatalf("organizer name: %+v", am)
+	}
+	if st, _ := req(t, app, "DELETE", chat+"/"+am["id"].(string), "bob", ""); st != 404 {
+		t.Fatalf("bob deletes alice's: %d", st)
+	}
+	if st, _ := req(t, app, "DELETE", chat+"/"+bobMsg, "alice", ""); st != 200 {
+		t.Fatalf("alice deletes bob's: %d", st)
+	}
+
+	// Muted: no more alerts for Alice.
+	req(t, app, "PUT", "/api/onsave/groups/"+id+"/chat-mute", "alice", `{"muted":true}`)
+	before := len(pushes.all())
+	req(t, app, "POST", chat, "bob", `{"body":"Encore moi"}`)
+	time.Sleep(200 * time.Millisecond)
+	for _, x := range pushes.all()[before:] {
+		if strings.HasPrefix(x.Body, "Bob: Encore") {
+			t.Fatalf("muted but alerted: %+v", x)
+		}
+	}
+	if _, p := req(t, app, "GET", chat, "alice", ""); p["muted"] != true {
+		t.Fatalf("muted flag: %+v", p["muted"])
+	}
+
+	// Too fast: at most 20 a minute.
+	var last int
+	for i := 0; i < 20; i++ {
+		last, _ = req(t, app, "POST", chat, "bob", `{"body":"spam"}`)
+	}
+	if last != 400 {
+		t.Fatalf("rate limit: %d", last)
+	}
+}

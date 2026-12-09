@@ -95,6 +95,11 @@ export function useApi() {
       respondHelpPost: (id, name) => request("post", `/api/onsave/help/${id}/respond`, { data: { name } }),
       closeHelpPost: (id) => request("post", `/api/onsave/help/${id}/close`),
       friendGroups: () => request("get", "/api/onsave/friend-groups"),
+      groupMessages: (id, before) =>
+        request("get", `/api/onsave/groups/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`),
+      postGroupMessage: (id, body) => request("post", `/api/onsave/groups/${encodeURIComponent(id)}/messages`, { data: { body } }),
+      deleteGroupMessage: (id, mid) => request("delete", `/api/onsave/groups/${encodeURIComponent(id)}/messages/${mid}`),
+      setChatMute: (id, muted) => request("put", `/api/onsave/groups/${encodeURIComponent(id)}/chat-mute`, { data: { muted } }),
       // Money requests (request / give) and how people pay you
       listRequests: () => request("get", "/api/money/requests"),
       createRequests: (body) => request("post", "/api/money/requests", { data: body }),

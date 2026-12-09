@@ -69,6 +69,7 @@ const RemitPage = page(() => import("@/onsave/fin/ToolPages").then((m) => ({ def
 const SubscriptionsPage = page(() => import("@/onsave/fin/ToolPages").then((m) => ({ default: m.SubscriptionsPage })));
 const Groups = page(() => import("@/onsave/Groups"));
 const GroupDetail = page(() => import("@/onsave/GroupDetail"));
+const GroupChat = page(() => import("@/onsave/GroupChat"));
 const Pay = page(() => import("@/onsave/Pay"));
 const Create = page(() => import("@/onsave/Create"));
 const Activity = page(() => import("@/onsave/Activity"));
@@ -128,6 +129,7 @@ function App() {
           <Route path="remit" element={<RemitPage />} />
           <Route path="groups" element={<Groups />} />
           <Route path="groups/:id" element={<GroupDetail />} />
+          <Route path="groups/:id/chat" element={<GroupChat />} />
           <Route path="groups/:id/pay" element={<Pay />} />
           <Route path="new" element={<Create />} />
           <Route path="activity" element={<Activity />} />

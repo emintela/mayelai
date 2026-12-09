@@ -67,6 +67,88 @@ func registerOnSave(api fiber.Router, d Deps) {
 		notifyPaid(d, notice)
 		return c.JSON(g)
 	})
+	// Group chat (organizer and members with an account).
+	//	GET    /api/onsave/groups/:id/messages?before=RFC3339
+	//	POST   /api/onsave/groups/:id/messages       {body}
+	//	DELETE /api/onsave/groups/:id/messages/:mid
+	//	PUT    /api/onsave/groups/:id/chat-mute      {muted}
+	o.Get("/groups/:id/messages", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		var before *time.Time
+		if b := c.Query("before"); b != "" {
+			t, err := time.Parse(time.RFC3339Nano, b)
+			if err != nil {
+				return jsonError(c, fiber.StatusBadRequest, "Invalid date.")
+			}
+			before = &t
+		}
+		page, err := d.Money.Messages(c.Context(), auth.UserID(c), id, before)
+		if err != nil {
+			return moneyError(c, err)
+		}
+		return c.JSON(page)
+	})
+	o.Post("/groups/:id/messages", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		var body struct {
+			Body string `json:"body"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return moneyError(c, err)
+		}
+		m, tell, group, err := d.Money.PostMessage(c.Context(), auth.UserID(c), id, body.Body)
+		if err != nil {
+			return moneyError(c, err)
+		}
+		for _, u := range tell {
+			author, text := m.AuthorName, m.Body
+			d.Push.Notify(u, func(lang string) push.Message {
+				return push.Message{
+					Title: group,
+					Body:  author + ": " + text,
+					URL:   "/onsave/groups/" + id.String() + "/chat",
+					Tag:   "chat-" + id.String(),
+				}
+			})
+		}
+		return c.Status(fiber.StatusCreated).JSON(m)
+	})
+	o.Delete("/groups/:id/messages/:mid", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		mid, err := loanID(c, "mid")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		if err := d.Money.DeleteMessage(c.Context(), auth.UserID(c), id, mid); err != nil {
+			return moneyError(c, err)
+		}
+		return c.JSON(fiber.Map{"ok": true})
+	})
+	o.Put("/groups/:id/chat-mute", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		var body struct {
+			Muted bool `json:"muted"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return moneyError(c, err)
+		}
+		if err := d.Money.SetChatMuted(c.Context(), auth.UserID(c), id, body.Muted); err != nil {
+			return moneyError(c, err)
+		}
+		return c.JSON(fiber.Map{"muted": body.Muted})
+	})
 	o.Post("/join/:token", func(c fiber.Ctx) error {
 		var body struct {
 			Name  string `json:"name"`

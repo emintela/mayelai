@@ -19,6 +19,8 @@ import {
   Trash2,
   UserPlus,
   X,
+  ChevronRight,
+  MessagesSquare,
 } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
@@ -672,6 +674,20 @@ export default function GroupDetail() {
           {t("osGroupLine", { amount: money(g.amount_cents, g.currency, lang), freq: t(`osFreq_${g.frequency}`), n: g.member_count })}
         </p>
       </div>
+
+      <Link to={`/onsave/groups/${g.id}/chat`} className={cn(card, "flex items-center gap-3 p-4 transition hover:border-os-brand/40")}>
+        <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-os-brand-soft text-os-brand">
+          <MessagesSquare className="h-5 w-5" aria-hidden="true" />
+          {g.unread_messages > 0 && (
+            <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-[#d9467f] px-1.5 text-center text-[11px] font-bold leading-5 text-white">{g.unread_messages}</span>
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold">{t("chatTitle")}</span>
+          <span className="block truncate text-[13px] text-os-muted">{g.unread_messages > 0 ? t("chatUnread", { n: g.unread_messages }) : t("chatCardBody")}</span>
+        </span>
+        <ChevronRight className="h-5 w-5 shrink-0 text-os-muted" aria-hidden="true" />
+      </Link>
 
       <ErrorNote>{actionError}</ErrorNote>
 

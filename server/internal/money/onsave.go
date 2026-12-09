@@ -19,6 +19,8 @@ type MyGroup struct {
 	Group
 	Role string  `json:"role"` // organizer | member
 	You  *Member `json:"you"`  // the person's own membership, if any
+	// Group chat messages others posted since the person last read it.
+	UnreadMessages int `json:"unread_messages"`
 }
 
 func myView(g *Group, user string, owner bool) *MyGroup {
@@ -76,12 +78,22 @@ func (s *Store) MyGroups(ctx context.Context, user string) ([]MyGroup, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	ids := make([]uuid.UUID, len(list))
+	for i, it := range list {
+		ids[i] = it.g.ID
+	}
+	unread, err := s.unreadMessages(ctx, user, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]MyGroup, 0, len(list))
 	for _, it := range list {
 		if err := s.loadGroup(ctx, it.g); err != nil {
 			return nil, err
 		}
-		out = append(out, *myView(it.g, user, it.owner))
+		v := myView(it.g, user, it.owner)
+		v.UnreadMessages = unread[it.g.ID]
+		out = append(out, *v)
 	}
 	return out, nil
 }
@@ -106,7 +118,13 @@ func (s *Store) MyGroup(ctx context.Context, user string, id uuid.UUID) (*MyGrou
 	if err := s.loadGroup(ctx, &g); err != nil {
 		return nil, err
 	}
-	return myView(&g, user, owner), nil
+	unread, err := s.unreadMessages(ctx, user, []uuid.UUID{g.ID})
+	if err != nil {
+		return nil, err
+	}
+	v := myView(&g, user, owner)
+	v.UnreadMessages = unread[g.ID]
+	return v, nil
 }
 
 // PayAsMember records "I paid" for the person's own membership.

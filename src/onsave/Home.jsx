@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bell, Check, CheckCircle2, Plus, RefreshCw, Users } from "lucide-react";
+import { Bell, Check, CheckCircle2, MessagesSquare, Plus, RefreshCw, Users } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { formatDate } from "@/lib/money";
@@ -36,6 +36,12 @@ export function GroupRow({ g }) {
           {t("osGroupLine", { amount: money(g.amount_cents, g.currency, lang), freq: t(`osFreq_${g.frequency}`), n: g.member_count })}
         </p>
       </div>
+      {g.unread_messages > 0 && (
+        <span aria-label={t("chatUnread", { n: g.unread_messages })} className="flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-full bg-[#d9467f] px-1.5 text-[11px] font-bold text-white">
+          <MessagesSquare className="h-3 w-3" aria-hidden="true" />
+          {g.unread_messages}
+        </span>
+      )}
       <GroupChip status={g.status} />
     </LinkCard>
   );
