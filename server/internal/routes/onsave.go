@@ -58,10 +58,11 @@ func registerOnSave(api fiber.Router, d Deps) {
 		if err := decodeStrict(c, &body); err != nil {
 			return moneyError(c, err)
 		}
-		g, err := d.Money.PayAsMember(c.Context(), auth.UserID(c), id, body.Round, body.Method)
+		g, notice, err := d.Money.PayAsMember(c.Context(), auth.UserID(c), id, body.Round, body.Method)
 		if err != nil {
 			return moneyError(c, err)
 		}
+		notifyPaid(d, notice)
 		return c.JSON(g)
 	})
 	o.Post("/join/:token", func(c fiber.Ctx) error {

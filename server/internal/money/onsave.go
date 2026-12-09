@@ -110,14 +110,14 @@ func (s *Store) MyGroup(ctx context.Context, user string, id uuid.UUID) (*MyGrou
 }
 
 // PayAsMember records "I paid" for the person's own membership.
-func (s *Store) PayAsMember(ctx context.Context, user string, id uuid.UUID, round int, method string) (*MyGroup, error) {
+func (s *Store) PayAsMember(ctx context.Context, user string, id uuid.UUID, round int, method string) (*MyGroup, *PaidNotice, error) {
 	method, err := cleanText(method, 40, "Method")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer tx.Rollback(ctx)
 	var memberID uuid.UUID
@@ -125,21 +125,23 @@ func (s *Store) PayAsMember(ctx context.Context, user string, id uuid.UUID, roun
 	err = tx.QueryRow(ctx, `SELECT m.id, g.status FROM money_groups g JOIN money_group_members m ON m.group_id = g.id
 		WHERE g.id = $1 AND m.user_id = $2 FOR UPDATE OF g`, id, user).Scan(&memberID, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return nil, nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if status != "active" {
-		return nil, ErrState
+		return nil, nil, ErrState
 	}
-	if err := markSent(ctx, tx, id, memberID, round, method); err != nil {
-		return nil, err
+	notice, err := markSent(ctx, tx, id, memberID, round, method)
+	if err != nil {
+		return nil, nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return s.MyGroup(ctx, user, id)
+	g, err := s.MyGroup(ctx, user, id)
+	return g, notice, err
 }
 
 // ErrAlreadyLinked: the personal link belongs to another account, or the

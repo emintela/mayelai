@@ -740,3 +740,37 @@ func TestPayoutAlerts(t *testing.T) {
 		t.Fatalf("repeat payout alerted: %d", n)
 	}
 }
+
+func TestPaidAlerts(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	id, token := g["id"].(string), g["share_token"].(string)
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	_, j := memberReq(t, app, "POST", "/api/public/groups/"+token+"/join", "", `{"name":"Carol"}`)
+	carol := j["member_token"].(string)
+	today := time.Now().Format("2006-01-02")
+	req(t, app, "POST", "/api/money/groups/"+id+"/start", "alice", `{"start_date":"`+today+`","today":"`+today+`"}`)
+
+	// Bob (app) says he paid: Alice is asked to confirm.
+	req(t, app, "POST", "/api/onsave/groups/"+id+"/paid", "bob", `{"round":1,"method":"Zelle"}`)
+	m := pushes.waitFor(t, "Bob says they paid round 1 of Likelemba ya ba Ndeko")
+	if m.Body != "$100 by Zelle. Tap to confirm you received it." || m.URL != "/onsave/groups/"+id {
+		t.Fatalf("paid alert: %+v", m)
+	}
+	// Saying it again isn't news.
+	req(t, app, "POST", "/api/onsave/groups/"+id+"/paid", "bob", `{"round":1,"method":"Cash App"}`)
+	// Carol (personal link, no account) says she paid.
+	if st, _ := memberReq(t, app, "POST", "/api/public/groups/"+token+"/paid", carol, `{"round":1,"method":""}`); st != 200 {
+		t.Fatalf("carol paid: %d", st)
+	}
+	if m := pushes.waitFor(t, "Carol says they paid round 1"); m.Body != "$100. Tap to confirm you received it." {
+		t.Fatalf("carol alert: %+v", m)
+	}
+	// The organizer marking their own payment isn't announced to themselves.
+	req(t, app, "POST", "/api/onsave/groups/"+id+"/paid", "alice", `{"round":1,"method":""}`)
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "says they paid"); n != 2 {
+		t.Fatalf("paid alerts: %d", n)
+	}
+}

@@ -295,10 +295,11 @@ func registerPublicGroups(app *fiber.App, d Deps) {
 		if err := decodeStrict(c, &body); err != nil {
 			return moneyError(c, err)
 		}
-		grp, err := d.Money.MemberSaysPaid(c.Context(), c.Params("token"), member(c), body.Round, body.Method)
+		grp, notice, err := d.Money.MemberSaysPaid(c.Context(), c.Params("token"), member(c), body.Round, body.Method)
 		if err != nil {
 			return moneyError(c, err)
 		}
+		notifyPaid(d, notice)
 		return c.JSON(grp)
 	})
 }
@@ -470,4 +471,26 @@ func notifyPayout(d Deps, g *money.Group, round int, organizer string) {
 			}
 		})
 	}
+}
+
+// notifyPaid tells the organizer that a member says they paid (the first
+// time), so they can confirm it arrived.
+func notifyPaid(d Deps, n *money.PaidNotice) {
+	if n == nil || n.OwnerID == "" || n.OwnerID == n.MemberUserID {
+		return
+	}
+	d.Push.Notify(n.OwnerID, func(lang string) push.Message {
+		amount := amountText(n.AmountCents, n.Currency, lang)
+		r := strconv.Itoa(n.Round)
+		body := pick(lang, amount+". Tap to confirm you received it.", amount+". Touchez pour confirmer la réception.")
+		if n.Method != "" {
+			body = pick(lang, amount+" by "+n.Method+". Tap to confirm you received it.", amount+" par "+n.Method+". Touchez pour confirmer la réception.")
+		}
+		return push.Message{
+			Title: pick(lang, n.MemberName+" says they paid round "+r+" of "+n.GroupName, n.MemberName+" dit avoir payé le tour "+r+" de "+n.GroupName),
+			Body:  body,
+			URL:   "/onsave/groups/" + n.GroupID.String(),
+			Tag:   "paid-" + n.GroupID.String() + "-" + r + "-" + n.MemberName,
+		}
+	})
 }

@@ -895,17 +895,17 @@ func (s *Store) Join(ctx context.Context, token, name, phone string) (g *PublicG
 
 // MemberSaysPaid lets a member mark their own contribution for a round as
 // sent (it never overrides "received"; only the organizer confirms).
-func (s *Store) MemberSaysPaid(ctx context.Context, token, memberToken string, round int, method string) (*PublicGroup, error) {
+func (s *Store) MemberSaysPaid(ctx context.Context, token, memberToken string, round int, method string) (*PublicGroup, *PaidNotice, error) {
 	if !validToken(token) || !validToken(memberToken) {
-		return nil, ErrNotFound
+		return nil, nil, ErrNotFound
 	}
 	method, err := cleanText(method, 40, "Method")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer tx.Rollback(ctx)
 	var groupID, memberID uuid.UUID
@@ -914,32 +914,57 @@ func (s *Store) MemberSaysPaid(ctx context.Context, token, memberToken string, r
 		JOIN money_group_members m ON m.group_id = g.id
 		WHERE g.share_token = $1 AND m.member_token = $2 FOR UPDATE OF g`, token, memberToken).Scan(&groupID, &memberID, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return nil, nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if status != "active" {
-		return nil, ErrState
+		return nil, nil, ErrState
 	}
-	if err := markSent(ctx, tx, groupID, memberID, round, method); err != nil {
-		return nil, err
+	notice, err := markSent(ctx, tx, groupID, memberID, round, method)
+	if err != nil {
+		return nil, nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return s.PublicGroupByToken(ctx, token, memberToken)
+	g, err := s.PublicGroupByToken(ctx, token, memberToken)
+	return g, notice, err
 }
 
 // markSent records "I paid" for a member's round; it never downgrades a
-// payment the organizer already confirmed as received.
-func markSent(ctx context.Context, tx pgx.Tx, groupID, memberID uuid.UUID, round int, method string) error {
+// payment the organizer already confirmed as received. It returns who to tell
+// the first time the member says so (nil when they already had).
+func markSent(ctx context.Context, tx pgx.Tx, groupID, memberID uuid.UUID, round int, method string) (*PaidNotice, error) {
 	if err := checkMemberRound(ctx, tx, groupID, memberID, round); err != nil {
-		return err
+		return nil, err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO money_group_payments (group_id, member_id, round, status, method, sent_at)
+	var fresh bool
+	err := tx.QueryRow(ctx, `INSERT INTO money_group_payments (group_id, member_id, round, status, method, sent_at)
 		VALUES ($1, $2, $3, 'sent', $4, now())
 		ON CONFLICT (member_id, round) DO UPDATE SET method = CASE WHEN EXCLUDED.method <> '' THEN EXCLUDED.method ELSE money_group_payments.method END,
-			updated_at = now()`, groupID, memberID, round, method)
-	return err
+			updated_at = now()
+		RETURNING (xmax = 0)`, groupID, memberID, round, method).Scan(&fresh)
+	if err != nil || !fresh {
+		return nil, err
+	}
+	n := PaidNotice{GroupID: groupID, Round: round, Method: method}
+	err = tx.QueryRow(ctx, `SELECT g.owner_id, g.name, g.amount_cents, g.currency, m.name, COALESCE(m.user_id, '')
+		FROM money_groups g JOIN money_group_members m ON m.group_id = g.id WHERE g.id = $1 AND m.id = $2`, groupID, memberID).
+		Scan(&n.OwnerID, &n.GroupName, &n.AmountCents, &n.Currency, &n.MemberName, &n.MemberUserID)
+	return &n, err
+}
+
+// PaidNotice: a member said "I paid" for the first time for a round.
+type PaidNotice struct {
+	OwnerID      string
+	GroupID      uuid.UUID
+	GroupName    string
+	MemberName   string
+	MemberUserID string
+	Round        int
+	AmountCents  int64
+	Currency     string
+	Method       string
 }
