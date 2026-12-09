@@ -2,6 +2,7 @@ package routes
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -71,9 +72,13 @@ func registerOnSave(api fiber.Router, d Deps) {
 		if err := decodeStrict(c, &body); err != nil {
 			return moneyError(c, err)
 		}
-		g, err := d.Money.JoinAsUser(c.Context(), auth.UserID(c), c.Params("token"), body.Name, body.Phone)
+		user := auth.UserID(c)
+		g, joined, err := d.Money.JoinAsUser(c.Context(), user, c.Params("token"), body.Name, body.Phone)
 		if err != nil {
 			return moneyError(c, err)
+		}
+		if joined {
+			notifyJoined(c.Context(), d, c.Params("token"), body.Name, user)
 		}
 		return c.JSON(g)
 	})
@@ -389,4 +394,27 @@ func activityMessage(it *money.FeedItem, lang string) push.Message {
 		body = pick(lang, "Tap to see it.", "Touchez pour voir.")
 	}
 	return push.Message{Title: title, Body: body, URL: "/onsave/activity", Tag: "friend-" + it.ID}
+}
+
+// notifyJoined tells the organizer that someone joined their group (not when
+// the organizer is the one joining).
+func notifyJoined(ctx context.Context, d Deps, token, name, joiner string) {
+	owner, id, group, members, err := d.Money.GroupOwner(ctx, token)
+	if err != nil || owner == "" || owner == joiner {
+		return
+	}
+	name = strings.TrimSpace(name)
+	n := strconv.Itoa(members)
+	d.Push.Notify(owner, func(lang string) push.Message {
+		who := name
+		if who == "" {
+			who = pick(lang, "Someone", "Quelqu'un")
+		}
+		return push.Message{
+			Title: pick(lang, who+" joined "+group, who+" a rejoint "+group),
+			Body:  pick(lang, n+" members now. Tap to see the payout order.", n+" membres maintenant. Touchez pour voir l'ordre des tours."),
+			URL:   "/onsave/groups/" + id.String(),
+			Tag:   "join-" + id.String(),
+		}
+	})
 }

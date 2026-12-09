@@ -213,6 +213,7 @@ func registerPublicGroups(app *fiber.App, d Deps) {
 		if err != nil {
 			return moneyError(c, err)
 		}
+		notifyJoined(c.Context(), d, c.Params("token"), body.Name, "")
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"group": grp, "member_token": memberToken})
 	})
 	app.Post("/api/public/groups/:token/paid", limit(20), func(c fiber.Ctx) error {

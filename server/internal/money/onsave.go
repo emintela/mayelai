@@ -190,40 +190,51 @@ func (s *Store) ClaimMember(ctx context.Context, user, token, memberToken string
 
 // JoinAsUser adds the signed-in person to a forming group through its link.
 // If they are already a member, it returns the group unchanged.
-func (s *Store) JoinAsUser(ctx context.Context, user, token, name, phone string) (*MyGroup, error) {
+// JoinAsUser adds the person to a forming group; joined is false when they
+// were already in it.
+func (s *Store) JoinAsUser(ctx context.Context, user, token, name, phone string) (g *MyGroup, joined bool, err error) {
 	if !validToken(token) {
-		return nil, ErrNotFound
+		return nil, false, ErrNotFound
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer tx.Rollback(ctx)
 	var id uuid.UUID
 	var status string
 	err = tx.QueryRow(ctx, `SELECT id, status FROM money_groups WHERE share_token = $1 FOR UPDATE`, token).Scan(&id, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return nil, false, ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var already bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM money_group_members WHERE group_id = $1 AND user_id = $2)`, id, user).Scan(&already); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !already {
 		if status != "forming" {
-			return nil, ErrState
+			return nil, false, ErrState
 		}
 		if _, err := addMember(ctx, tx, id, name, phone, "link", &user); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if err := tx.Commit(ctx); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
-	return s.MyGroup(ctx, user, id)
+	g, err = s.MyGroup(ctx, user, id)
+	return g, !already, err
+}
+
+// GroupOwner returns a group's organizer account, id, name and member count,
+// found by its share token (to tell the organizer someone joined).
+func (s *Store) GroupOwner(ctx context.Context, token string) (owner string, id uuid.UUID, name string, members int, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT g.owner_id, g.id, g.name, (SELECT count(*) FROM money_group_members m WHERE m.group_id = g.id)
+		FROM money_groups g WHERE g.share_token = $1`, token).Scan(&owner, &id, &name, &members)
+	return
 }
 
 // Event is one line of the activity feed.

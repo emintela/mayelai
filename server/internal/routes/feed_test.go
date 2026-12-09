@@ -542,3 +542,26 @@ func TestFriendGroups(t *testing.T) {
 		t.Fatal("private organizer listed")
 	}
 }
+
+func TestJoinAlerts(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	token := g["share_token"].(string)
+
+	// Bob joins with his account: Alice is told, with the new member count.
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	m := pushes.waitFor(t, "Bob joined Likelemba ya ba Ndeko")
+	if m.Body != "2 members now. Tap to see the payout order." || m.URL != "/onsave/groups/"+g["id"].(string) {
+		t.Fatalf("join alert: %+v", m)
+	}
+	// Joining again isn't news.
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	// Carol joins through the link without an account.
+	memberReq(t, app, "POST", "/api/public/groups/"+token+"/join", "", `{"name":"Carol"}`)
+	pushes.waitFor(t, "Carol joined Likelemba ya ba Ndeko")
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "joined"); n != 2 {
+		t.Fatalf("join alerts: %d", n)
+	}
+}
