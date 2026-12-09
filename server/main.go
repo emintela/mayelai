@@ -130,6 +130,9 @@ func main() {
 	moneyStore := money.NewStore(store.Pool())
 	svc.WithFinance(routes.FinanceContext(finSvc, moneyStore))
 
+	// Likelemba: remind members the day before and the day a round is due.
+	routes.StartRoundReminders(ctx, moneyStore, pushSvc, store.TryLease)
+
 	routes.Register(app, routes.Deps{
 		Fin:  finSvc,
 		Chat: svc, Store: store, Billing: bill, Config: cfg, PerMinute: cfg.PerMinuteLimit,
