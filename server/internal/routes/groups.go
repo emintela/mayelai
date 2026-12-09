@@ -229,7 +229,20 @@ func registerGroups(m fiber.Router, d Deps, aiLimiter fiber.Handler) {
 		if err := decodeStrict(c, &body); err != nil {
 			return nil, err
 		}
-		return d.Money.SetPayout(c.Context(), auth.UserID(c), id, body.Round, body.Paid)
+		owner := auth.UserID(c)
+		wasPaid := false
+		if before, err := d.Money.GetGroup(c.Context(), owner, id); err == nil {
+			for _, r := range before.Rounds {
+				if r.Number == body.Round {
+					wasPaid = r.PaidOut
+				}
+			}
+		}
+		grp, err := d.Money.SetPayout(c.Context(), owner, id, body.Round, body.Paid)
+		if err == nil && body.Paid && !wasPaid {
+			notifyPayout(d, grp, body.Round, owner)
+		}
+		return grp, err
 	}))
 	g.Post("/:id/cancel", withID(func(c fiber.Ctx, id uuid.UUID) (*money.Group, error) {
 		return d.Money.CancelGroup(c.Context(), auth.UserID(c), id)
@@ -398,6 +411,62 @@ func notifyStarted(d Deps, g *money.Group, organizer string) {
 				Body:  body,
 				URL:   "/onsave/groups/" + g.ID.String(),
 				Tag:   "start-" + g.ID.String(),
+			}
+		})
+	}
+}
+
+// notifyPayout tells members with the app that a round's pot was handed over:
+// the recipient gets congratulations, everyone else what's next.
+func notifyPayout(d Deps, g *money.Group, round int, organizer string) {
+	var this, next *money.Round
+	for i := range g.Rounds {
+		if g.Rounds[i].Number == round {
+			this = &g.Rounds[i]
+		}
+		if next == nil && !g.Rounds[i].PaidOut {
+			next = &g.Rounds[i]
+		}
+	}
+	if this == nil {
+		return
+	}
+	n := strconv.Itoa(round)
+	tag := "payout-" + g.ID.String() + "-" + n
+	url := "/onsave/groups/" + g.ID.String()
+	for _, m := range g.Members {
+		if m.UserID == nil || *m.UserID == "" || *m.UserID == organizer {
+			continue
+		}
+		recipient := m.ID == this.RecipientID
+		d.Push.Notify(*m.UserID, func(lang string) push.Message {
+			pot := amountText(g.PotCents, g.Currency, lang)
+			if recipient {
+				return push.Message{
+					Title: pick(lang, "You received the pot from "+g.Name, "Vous avez reçu la cagnotte de "+g.Name),
+					Body:  pick(lang, pot+" for round "+n+". Congratulations!", pot+" pour le tour "+n+". Félicitations !"),
+					URL:   url, Tag: tag,
+				}
+			}
+			if next == nil {
+				return push.Message{
+					Title: pick(lang, g.Name+" is complete", g.Name+" est terminé"),
+					Body:  pick(lang, this.RecipientName+" received the last pot. Everyone has had their turn. Thank you!", this.RecipientName+" a reçu la dernière cagnotte. Chacun a eu son tour. Merci !"),
+					URL:   url, Tag: tag,
+				}
+			}
+			amount := amountText(g.AmountCents, g.Currency, lang)
+			nx := strconv.Itoa(next.Number)
+			body := pick(lang, this.RecipientName+" received "+pot+". Next: round "+nx+" on "+dueText(next.Date.Time, lang)+", "+amount+" to "+next.RecipientName+".",
+				this.RecipientName+" a reçu "+pot+". Prochain : tour "+nx+" le "+dueText(next.Date.Time, lang)+", "+amount+" pour "+next.RecipientName+".")
+			if next.RecipientID == m.ID {
+				body = pick(lang, this.RecipientName+" received "+pot+". Next: your turn in round "+nx+" on "+dueText(next.Date.Time, lang)+"!",
+					this.RecipientName+" a reçu "+pot+". Prochain : votre tour, le tour "+nx+" le "+dueText(next.Date.Time, lang)+" !")
+			}
+			return push.Message{
+				Title: pick(lang, "Round "+n+" of "+g.Name+" is complete", "Le tour "+n+" de "+g.Name+" est terminé"),
+				Body:  body,
+				URL:   url, Tag: tag,
 			}
 		})
 	}

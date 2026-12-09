@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+
+	"mayelai/server/internal/push"
 )
 
 func feedItems(t *testing.T, app *fiber.App, user, filter string) []map[string]any {
@@ -674,5 +676,67 @@ func TestStartAlerts(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	if n := countTitles(pushes, "has started"); n != 2 {
 		t.Fatalf("start alerts: %d", n)
+	}
+}
+
+func TestPayoutAlerts(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob", "carol")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	id, token := g["id"].(string), g["share_token"].(string)
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	req(t, app, "POST", "/api/onsave/join/"+token, "carol", `{"name":"Carol","phone":""}`)
+	today := time.Now().Format("2006-01-02")
+	req(t, app, "POST", "/api/money/groups/"+id+"/start", "alice", `{"start_date":"`+today+`","today":"`+today+`"}`)
+	payout := func(round string) {
+		t.Helper()
+		if st, out := req(t, app, "POST", "/api/money/groups/"+id+"/payouts", "alice", `{"round":`+round+`,"paid":true}`); st != 200 {
+			t.Fatalf("payout %s: %d %+v", round, st, out)
+		}
+	}
+	// Round 1 (to Eddy, the organizer): Bob is next, Carol hears what's next.
+	payout("1")
+	m := pushes.waitFor(t, "Round 1 of Likelemba ya ba Ndeko is complete")
+	if !strings.HasPrefix(m.Body, "Eddy received $300. Next: ") {
+		t.Fatalf("round 1: %+v", m)
+	}
+	time.Sleep(150 * time.Millisecond)
+	var yourTurn, toBob int
+	for _, x := range pushes.all() {
+		if strings.Contains(x.Body, "Next: your turn in round 2") {
+			yourTurn++
+		}
+		if strings.Contains(x.Body, "$100 to Bob.") {
+			toBob++
+		}
+	}
+	if yourTurn != 1 || toBob != 1 || countTitles(pushes, "Round 1 of") != 2 {
+		t.Fatalf("round 1 alerts: your turn %d, to bob %d, all %+v", yourTurn, toBob, pushes.all())
+	}
+	// Marking it again isn't news.
+	payout("1")
+	// Round 2: Bob gets congratulations.
+	payout("2")
+	if m := pushes.waitFor(t, "You received the pot from Likelemba ya ba Ndeko"); m.Body != "$300 for round 2. Congratulations!" {
+		t.Fatalf("recipient: %+v", m)
+	}
+	// Last round: Carol receives, Bob hears the group is complete.
+	payout("3")
+	var done *push.Message
+	for i := 0; i < 100 && done == nil; i++ {
+		for _, x := range pushes.all() {
+			if x.Title == "Likelemba ya ba Ndeko is complete" {
+				x := x
+				done = &x
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if done == nil || !strings.Contains(done.Body, "Everyone has had their turn") {
+		t.Fatalf("complete: %+v / %+v", done, pushes.all())
+	}
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "Round 1 of"); n != 2 {
+		t.Fatalf("repeat payout alerted: %d", n)
 	}
 }
