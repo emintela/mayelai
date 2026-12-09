@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { Bell, BellOff, ImagePlus, Loader2, Reply, Send, Trash2, X } from "lucide-react";
+import { Bell, BellOff, ImagePlus, Loader2, Pin, PinOff, Reply, Send, Trash2, X } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -140,6 +140,9 @@ export default function GroupChat() {
   const [photo, setPhoto] = useState(null); // { blob, url } waiting to be sent
   const [viewer, setViewer] = useState(null);
   const [replyTo, setReplyTo] = useState(null); // the message being answered
+  const [pinned, setPinned] = useState([]);
+  const [pinIdx, setPinIdx] = useState(0);
+  const [organizer, setOrganizer] = useState(false);
   const bottom = useRef(null);
   const list = useRef(null);
   const nearBottom = useRef(true);
@@ -151,6 +154,8 @@ export default function GroupChat() {
       .then((p) => {
         setMsgs((cur) => merge(cur || [], p.messages));
         setMuted(p.muted);
+        setPinned(p.pinned || []);
+        setOrganizer(!!p.organizer);
         if (!loaded.current) {
           loaded.current = true;
           setMore(p.more);
@@ -250,6 +255,17 @@ export default function GroupChat() {
     }
   };
 
+  const togglePin = async (m) => {
+    setPicked(null);
+    try {
+      await api.pinMessage(id, m.id, !m.pinned);
+      await refresh();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  const showMessage = (mid) => document.getElementById(`msg-${mid}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+
   const toggleMute = async () => {
     try {
       const r = await api.setChatMute(id, !muted);
@@ -288,6 +304,26 @@ export default function GroupChat() {
         </TopBar>
         <h1 className="os-display mt-2 truncate text-[22px] font-extrabold leading-tight">{group?.name || t("chatTitle")}</h1>
         <p className="text-xs text-os-muted">{muted ? t("chatMutedNote") : t("chatNote")}</p>
+        {pinned.length > 0 && (
+          <div className="mt-2 flex items-center gap-2 rounded-2xl border border-os-line bg-os-card px-3 py-2">
+            <Pin className="h-4 w-4 shrink-0 text-os-brand" aria-hidden="true" />
+            <button type="button" onClick={() => showMessage(pinned[pinIdx % pinned.length].id)} className="min-w-0 flex-1 text-left text-[13px]">
+              <span className="block font-semibold">
+                {t("chatPinned")}
+                {pinned.length > 1 && <span className="font-normal text-os-muted"> · {(pinIdx % pinned.length) + 1}/{pinned.length}</span>}
+              </span>
+              <span className="block truncate text-os-muted">
+                {pinned[pinIdx % pinned.length].photo && "📷 "}
+                {pinned[pinIdx % pinned.length].body || t("chatPhoto")}
+              </span>
+            </button>
+            {pinned.length > 1 && (
+              <button type="button" onClick={() => setPinIdx((i) => i + 1)} className="shrink-0 rounded-full px-2 py-1 text-[12px] font-semibold text-os-brand hover:bg-os-line-soft">
+                {t("chatNextPin")}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div ref={list} className="flex-1 space-y-1.5 pb-4">
@@ -305,7 +341,7 @@ export default function GroupChat() {
           return (
             <Fragment key={m.id}>
               {newDay && <p className="py-3 text-center text-[11.5px] font-semibold uppercase tracking-[0.06em] text-os-muted">{dayLabel(m.created_at, lang, t)}</p>}
-              <div className={cn("flex items-end gap-2", m.mine && "justify-end", !sameAuthor && "pt-1.5")}>
+              <div id={`msg-${m.id}`} className={cn("flex items-end gap-2", m.mine && "justify-end", !sameAuthor && "pt-1.5")}>
                 {!m.mine && (sameAuthor ? <span className="w-8 shrink-0" /> : <Avatar name={m.author_name} size={32} />)}
                 <div className={cn("flex max-w-[78%] flex-col", m.mine ? "items-end" : "items-start")}>
                   {!m.mine && !sameAuthor && <span className="mb-0.5 px-1 text-[12px] font-semibold text-os-muted">{m.author_name}</span>}
@@ -338,7 +374,10 @@ export default function GroupChat() {
                         <Body text={m.body} names={names.concat(group?.you?.name || [])} mine={m.mine} />
                       </span>
                     )}
-                    <span className={cn("ml-2 align-bottom text-[10.5px]", m.mine ? "text-white/70" : "text-os-muted")}>{timeOf(m.created_at, lang)}</span>
+                    <span className={cn("ml-2 align-bottom text-[10.5px]", m.mine ? "text-white/70" : "text-os-muted")}>
+                      {m.pinned && <Pin className="mr-0.5 inline h-3 w-3" aria-label={t("chatPinned")} />}
+                      {timeOf(m.created_at, lang)}
+                    </span>
                   </div>
                   {m.reactions?.length > 0 && (
                     <div className="-mt-1 flex flex-wrap gap-1 px-1">
@@ -388,6 +427,15 @@ export default function GroupChat() {
                       >
                         <Reply className="h-3.5 w-3.5" /> {t("chatReply")}
                       </button>
+                      {organizer && (
+                        <button
+                          type="button"
+                          onClick={() => togglePin(m)}
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12px] font-semibold text-os-brand hover:bg-os-line-soft"
+                        >
+                          {m.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />} {t(m.pinned ? "chatUnpin" : "chatPin")}
+                        </button>
+                      )}
                       {m.can_delete && (
                         <button type="button" onClick={() => remove(m)} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12px] font-semibold text-os-danger hover:bg-os-line-soft">
                           <Trash2 className="h-3.5 w-3.5" /> {t("chatDelete")}

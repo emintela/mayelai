@@ -248,6 +248,50 @@ func registerOnSave(api fiber.Router, d Deps) {
 		}
 		return c.JSON(fiber.Map{"reactions": list})
 	})
+	// PUT /api/onsave/groups/:id/messages/:mid/pin   {pinned}  (organizer)
+	o.Put("/groups/:id/messages/:mid/pin", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		mid, err := loanID(c, "mid")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		var body struct {
+			Pinned bool `json:"pinned"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return moneyError(c, err)
+		}
+		n, err := d.Money.PinMessage(c.Context(), auth.UserID(c), id, mid, body.Pinned)
+		if err != nil {
+			return moneyError(c, err)
+		}
+		// A new pin is an announcement: everyone is told, even with the chat muted.
+		if n != nil {
+			for _, u := range n.Tell {
+				d.Push.Notify(u, func(lang string) push.Message {
+					text := n.Body
+					if n.HasPhoto && text == "" {
+						text = "📷 Photo"
+					} else if n.HasPhoto {
+						text = "📷 " + text
+					}
+					if r := []rune(text); len(r) > 140 {
+						text = string(r[:140]) + "…"
+					}
+					return push.Message{
+						Title: pick(lang, n.PinnerName+" pinned a message in "+n.GroupName, n.PinnerName+" a épinglé un message dans "+n.GroupName),
+						Body:  "📌 " + text,
+						URL:   "/onsave/groups/" + id.String() + "/chat",
+						Tag:   "pin-" + mid.String(),
+					}
+				})
+			}
+		}
+		return c.JSON(fiber.Map{"pinned": body.Pinned})
+	})
 	o.Delete("/groups/:id/messages/:mid", func(c fiber.Ctx) error {
 		id, err := loanID(c, "id")
 		if err != nil {

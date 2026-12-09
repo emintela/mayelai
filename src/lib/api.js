@@ -111,6 +111,7 @@ export function useApi() {
       groupPhoto: (id, mid) => request("get", `/api/onsave/groups/${encodeURIComponent(id)}/messages/${mid}/photo`, { responseType: "blob" }),
       reactToMessage: (id, mid, emoji, on) =>
         request("put", `/api/onsave/groups/${encodeURIComponent(id)}/messages/${mid}/reactions`, { data: { emoji, on } }),
+      pinMessage: (id, mid, pinned) => request("put", `/api/onsave/groups/${encodeURIComponent(id)}/messages/${mid}/pin`, { data: { pinned } }),
       setChatMute: (id, muted) => request("put", `/api/onsave/groups/${encodeURIComponent(id)}/chat-mute`, { data: { muted } }),
       // Money requests (request / give) and how people pay you
       listRequests: () => request("get", "/api/money/requests"),

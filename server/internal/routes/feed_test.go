@@ -1071,3 +1071,53 @@ func TestChatReplies(t *testing.T) {
 		}
 	}
 }
+
+func TestChatPins(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob", "carol")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	id, token := g["id"].(string), g["share_token"].(string)
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	req(t, app, "POST", "/api/onsave/join/"+token, "carol", `{"name":"Carol","phone":""}`)
+	chat := "/api/onsave/groups/" + id + "/messages"
+	_, m := req(t, app, "POST", chat, "alice", `{"body":"Zelle: eddy@example.com, avant le 1er"}`)
+	pin := chat + "/" + m["id"].(string) + "/pin"
+
+	// Members can't pin; the organizer can, and everyone (even muted) is told.
+	if st, _ := req(t, app, "PUT", pin, "bob", `{"pinned":true}`); st != 404 {
+		t.Fatalf("member pins: %d", st)
+	}
+	req(t, app, "PUT", "/api/onsave/groups/"+id+"/chat-mute", "carol", `{"muted":true}`)
+	if st, _ := req(t, app, "PUT", pin, "alice", `{"pinned":true}`); st != 200 {
+		t.Fatalf("pin: %d", st)
+	}
+	if a := pushes.waitFor(t, "Eddy pinned a message in Likelemba ya ba Ndeko"); a.Body != "📌 Zelle: eddy@example.com, avant le 1er" {
+		t.Fatalf("pin alert: %+v", a)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "pinned a message"); n != 2 { // bob and carol
+		t.Fatalf("pin alerts: %d", n)
+	}
+	_, page := req(t, app, "GET", chat, "bob", "")
+	if p := page["pinned"].([]any); len(p) != 1 || page["messages"].([]any)[0].(map[string]any)["pinned"] != true {
+		t.Fatalf("pinned in page: %+v", page)
+	}
+	// Pinning again isn't news; at most 3 pinned.
+	req(t, app, "PUT", pin, "alice", `{"pinned":true}`)
+	for i := 0; i < 3; i++ {
+		_, x := req(t, app, "POST", chat, "alice", `{"body":"règle"}`)
+		st, _ := req(t, app, "PUT", chat+"/"+x["id"].(string)+"/pin", "alice", `{"pinned":true}`)
+		if i < 2 && st != 200 || i == 2 && st != 400 {
+			t.Fatalf("pin %d: %d", i, st)
+		}
+	}
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "pinned a message"); n != 6 { // 3 pins × 2 people
+		t.Fatalf("pin alerts after more: %d", n)
+	}
+	// Unpinning frees a slot and sends nothing.
+	req(t, app, "PUT", pin, "alice", `{"pinned":false}`)
+	if _, page := req(t, app, "GET", chat, "bob", ""); len(page["pinned"].([]any)) != 2 {
+		t.Fatalf("after unpin: %+v", page["pinned"])
+	}
+}

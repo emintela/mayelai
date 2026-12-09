@@ -31,6 +31,7 @@ type ChatMessage struct {
 	Photo      *ChatPhoto     `json:"photo,omitempty"`
 	Reactions  []ChatReaction `json:"reactions"`
 	ReplyTo    *ChatQuote     `json:"reply_to,omitempty"`
+	Pinned     bool           `json:"pinned"`
 }
 
 // ChatQuote is the message a reply answers, shown above it.
@@ -45,6 +46,7 @@ type ChatPage struct {
 	Messages  []ChatMessage `json:"messages"` // oldest first
 	More      bool          `json:"more"`     // older messages exist
 	Muted     bool          `json:"muted"`
+	Pinned    []ChatQuote   `json:"pinned"` // newest pin first
 	Organizer bool          `json:"organizer"`
 }
 
@@ -83,7 +85,8 @@ func (s *Store) Messages(ctx context.Context, user string, id uuid.UUID, before 
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.id, m.user_id, m.author_name, m.body, m.created_at, p.width, p.height,
-			q.id, q.author_name, left(q.body, 160), EXISTS (SELECT 1 FROM money_group_photos qp WHERE qp.message_id = q.id)
+			q.id, q.author_name, left(q.body, 160), EXISTS (SELECT 1 FROM money_group_photos qp WHERE qp.message_id = q.id),
+			m.pinned_at IS NOT NULL
 		FROM money_group_messages m LEFT JOIN money_group_photos p ON p.message_id = m.id
 		LEFT JOIN money_group_messages q ON q.id = m.reply_to
 		WHERE m.group_id = $1 AND ($2::timestamptz IS NULL OR m.created_at < $2)
@@ -100,7 +103,7 @@ func (s *Store) Messages(ctx context.Context, user string, id uuid.UUID, before 
 		var qid *uuid.UUID
 		var qAuthor, qBody *string
 		var qPhoto *bool
-		if err := rows.Scan(&m.ID, &author, &m.AuthorName, &m.Body, &m.CreatedAt, &w, &h, &qid, &qAuthor, &qBody, &qPhoto); err != nil {
+		if err := rows.Scan(&m.ID, &author, &m.AuthorName, &m.Body, &m.CreatedAt, &w, &h, &qid, &qAuthor, &qBody, &qPhoto, &m.Pinned); err != nil {
 			return nil, err
 		}
 		if qid != nil {
@@ -118,6 +121,9 @@ func (s *Store) Messages(ctx context.Context, user string, id uuid.UUID, before 
 	}
 	if len(page.Messages) > chatPage {
 		page.Messages, page.More = page.Messages[:chatPage], true
+	}
+	if page.Pinned, err = s.pinnedMessages(ctx, id); err != nil {
+		return nil, err
 	}
 	ids := make([]uuid.UUID, len(page.Messages))
 	for i, m := range page.Messages {
