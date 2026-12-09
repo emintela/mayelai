@@ -774,3 +774,34 @@ func TestPaidAlerts(t *testing.T) {
 		t.Fatalf("paid alerts: %d", n)
 	}
 }
+
+func TestConfirmedAlerts(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	id, token := g["id"].(string), g["share_token"].(string)
+	_, bg := req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	bobID := bg["you"].(map[string]any)["id"].(string)
+	today := time.Now().Format("2006-01-02")
+	req(t, app, "POST", "/api/money/groups/"+id+"/start", "alice", `{"start_date":"`+today+`","today":"`+today+`"}`)
+	confirm := func(status string) {
+		t.Helper()
+		if st, out := req(t, app, "POST", "/api/money/groups/"+id+"/payments", "alice", `{"member_id":"`+bobID+`","round":1,"status":"`+status+`","method":""}`); st != 200 {
+			t.Fatalf("%s: %d %+v", status, st, out)
+		}
+	}
+	// Bob says he paid, Alice confirms: Bob is told.
+	req(t, app, "POST", "/api/onsave/groups/"+id+"/paid", "bob", `{"round":1,"method":"Zelle"}`)
+	confirm("received")
+	m := pushes.waitFor(t, "Eddy confirmed your $100 for round 1")
+	if m.Body != "Likelemba ya ba Ndeko: you're all set for this round. Thank you!" || m.URL != "/onsave/groups/"+id {
+		t.Fatalf("confirmed alert: %+v", m)
+	}
+	// Confirming again isn't news; marking "sent" isn't a confirmation.
+	confirm("received")
+	confirm("sent")
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "confirmed your"); n != 1 {
+		t.Fatalf("confirmed alerts: %d", n)
+	}
+}

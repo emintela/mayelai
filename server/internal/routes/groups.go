@@ -219,7 +219,24 @@ func registerGroups(m fiber.Router, d Deps, aiLimiter fiber.Handler) {
 		if err := decodeStrict(c, &body); err != nil {
 			return nil, err
 		}
-		return d.Money.SetPayment(c.Context(), auth.UserID(c), id, body.MemberID, body.Round, body.Status, body.Method)
+		owner := auth.UserID(c)
+		was := ""
+		if before, err := d.Money.GetGroup(c.Context(), owner, id); err == nil {
+			for _, r := range before.Rounds {
+				if r.Number == body.Round {
+					for _, p := range r.Payments {
+						if p.MemberID == body.MemberID {
+							was = p.Status
+						}
+					}
+				}
+			}
+		}
+		grp, err := d.Money.SetPayment(c.Context(), owner, id, body.MemberID, body.Round, body.Status, body.Method)
+		if err == nil && body.Status == "received" && was != "received" {
+			notifyConfirmed(d, grp, body.MemberID, body.Round, owner)
+		}
+		return grp, err
 	}))
 	g.Post("/:id/payouts", withID(func(c fiber.Ctx, id uuid.UUID) (*money.Group, error) {
 		var body struct {
@@ -493,4 +510,28 @@ func notifyPaid(d Deps, n *money.PaidNotice) {
 			Tag:   "paid-" + n.GroupID.String() + "-" + r + "-" + n.MemberName,
 		}
 	})
+}
+
+// notifyConfirmed tells a member with the app that the organizer confirmed
+// receiving their contribution.
+func notifyConfirmed(d Deps, g *money.Group, memberID uuid.UUID, round int, organizer string) {
+	for _, m := range g.Members {
+		if m.ID != memberID || m.UserID == nil || *m.UserID == "" || *m.UserID == organizer {
+			continue
+		}
+		r := strconv.Itoa(round)
+		d.Push.Notify(*m.UserID, func(lang string) push.Message {
+			amount := amountText(g.AmountCents, g.Currency, lang)
+			who := g.OwnerName
+			if who == "" {
+				who = pick(lang, "The organizer", "L'organisateur")
+			}
+			return push.Message{
+				Title: pick(lang, who+" confirmed your "+amount+" for round "+r, who+" a confirmé vos "+amount+" pour le tour "+r),
+				Body:  pick(lang, g.Name+": you're all set for this round. Thank you!", g.Name+" : vous êtes à jour pour ce tour. Merci !"),
+				URL:   "/onsave/groups/" + g.ID.String(),
+				Tag:   "confirmed-" + g.ID.String() + "-" + r,
+			}
+		})
+	}
 }
