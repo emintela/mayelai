@@ -15,7 +15,6 @@ import { PlanCard } from "./PlanCard";
 
 // Mayele: the Mayel'AI assistant inside onSave. Same conversations as the web chat.
 
-const SUGGESTIONS = ["osaIdea1", "osaIdea2", "osaIdea3", "osaIdea4"];
 const FIN_KEY = "mayelai.chatFinance";
 // A money question asked in "General": offer to answer it with their finances.
 const MONEY_RE = /\b(save|saving|budget|spend|spent|money|bank|bills?|subscriptions?|income|salary|debts?|loans?|expenses?|afford)|épargn|économ|dépens|argent|banque|factur|abonnement|revenu|dette|prêt/i;
@@ -273,23 +272,10 @@ function AskScreen() {
               </span>
               <h1 className="os-display mt-4 text-[26px] font-extrabold">{t(finance ? "chatFinHello" : "osaHello")}</h1>
               <p className="mt-1 max-w-xs text-[14px] text-os-muted">{t(finance ? "chatFinIntro" : "osaIntro")}</p>
-              {finance ? (
+              {finance && (
                 <div className="mt-6 w-full text-left">
                   <FinTopics onAsk={(q) => send(q, "chat")} />
                 </div>
-              ) : (
-              <div className="mt-6 grid w-full gap-2">
-                {SUGGESTIONS.map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => send(t(k), "chat")}
-                    className="flex items-center gap-3 rounded-2xl border border-os-line bg-os-card px-4 py-3 text-left text-[14px] font-medium transition hover:border-os-brand/40"
-                  >
-                    <Sparkles className="h-4 w-4 shrink-0 text-os-brand" /> {t(k)}
-                  </button>
-                ))}
-              </div>
               )}
             </div>
           )}
