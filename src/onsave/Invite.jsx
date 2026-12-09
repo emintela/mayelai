@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "@clerk/clerk-react";
-import { Check, CheckCircle2 } from "lucide-react";
+import { Check, CheckCircle2, Clock } from "lucide-react";
 import { errorText, publicGroupApi, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { METHODS, formatDate } from "@/lib/money";
@@ -107,6 +107,12 @@ export default function Invite() {
     run(async () => {
       if (isSignedIn) {
         const mine = await api.joinGroup(token, { name, phone });
+        if (mine.pending) {
+          // Waiting for the organizer: keep the token that becomes ours once accepted.
+          saveMember(token, mine.member_token);
+          setMemberToken(mine.member_token);
+          return;
+        }
         navigate(`/onsave/groups/${mine.id}`, { replace: true });
         return;
       }
@@ -114,7 +120,7 @@ export default function Invite() {
       saveMember(token, r.member_token);
       setMemberToken(r.member_token);
       setG(r.group);
-      setJoined(true);
+      setJoined(!r.pending);
     });
   };
 
@@ -199,9 +205,25 @@ export default function Invite() {
           </section>
         )}
 
-        {g.status === "forming" && !you && (
+        {g.request?.status === "pending" && !you && (
+          <section className={cn(card, "space-y-2 p-4")}>
+            <p className="flex items-center gap-2 text-[15px] font-bold">
+              <Clock className="h-5 w-5 text-os-warn" /> {t("svPendingTitle")}
+            </p>
+            <p className="text-sm text-os-muted">{t(isSignedIn ? "svPendingApp" : "svPendingBody", { owner })}</p>
+          </section>
+        )}
+        {g.request?.status === "declined" && !you && (
+          <section className={cn(card, "space-y-2 p-4")}>
+            <p className="text-[15px] font-bold">{t("svDeclinedTitle")}</p>
+            <p className="text-sm text-os-muted">{t("svDeclinedBody", { owner })}</p>
+          </section>
+        )}
+
+        {g.status === "forming" && !you && !g.request && (
           <form onSubmit={join} className={cn(card, "space-y-3 p-4")}>
-            <h2 className="text-base font-bold">{t("osJoinTitle")}</h2>
+            <h2 className="text-base font-bold">{t(g.join_approval ? "svAskTitle" : "osJoinTitle")}</h2>
+            {g.join_approval && <p className="text-[13px] text-os-muted">{t("svAskNote", { owner })}</p>}
             <label className="block">
               <span className={label}>{t("pubYourName")}</span>
               <input id="join-name" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} className={field} autoComplete="name" />
@@ -212,7 +234,7 @@ export default function Invite() {
             </label>
             <ErrorNote>{error}</ErrorNote>
             <button disabled={busy} className={cn(btnBrand, "h-[54px] w-full text-base")}>
-              {t("osJoinButton", { group: g.name })}
+              {g.join_approval ? t("svAskButton", { group: g.name }) : t("osJoinButton", { group: g.name })}
             </button>
           </form>
         )}

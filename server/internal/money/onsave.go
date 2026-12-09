@@ -63,7 +63,7 @@ func (s *Store) MyGroups(ctx context.Context, user string) ([]MyGroup, error) {
 		var start *time.Time
 		var owner bool
 		if err := rows.Scan(&g.ID, &g.OwnerName, &g.Name, &g.Rules, &g.Currency, &g.AmountCents, &g.Frequency, &g.Status,
-			&start, &g.ShareToken, &g.CreatedAt, &g.FriendsCanSee, &owner); err != nil {
+			&start, &g.ShareToken, &g.CreatedAt, &g.FriendsCanSee, &g.JoinApproval, &owner); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -93,7 +93,7 @@ func (s *Store) MyGroup(ctx context.Context, user string, id uuid.UUID) (*MyGrou
 	var g Group
 	var start *time.Time
 	err := row.Scan(&g.ID, &g.OwnerName, &g.Name, &g.Rules, &g.Currency, &g.AmountCents, &g.Frequency, &g.Status,
-		&start, &g.ShareToken, &g.CreatedAt, &g.FriendsCanSee, &owner)
+		&start, &g.ShareToken, &g.CreatedAt, &g.FriendsCanSee, &g.JoinApproval, &owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -190,43 +190,65 @@ func (s *Store) ClaimMember(ctx context.Context, user, token, memberToken string
 
 // JoinAsUser adds the signed-in person to a forming group through its link.
 // If they are already a member, it returns the group unchanged.
-// JoinAsUser adds the person to a forming group; joined is false when they
-// were already in it.
-func (s *Store) JoinAsUser(ctx context.Context, user, token, name, phone string) (g *MyGroup, joined bool, err error) {
+// JoinAsUser adds the person to a forming group. outcome is "joined",
+// "member" (they already were) or "pending" (the group needs the organizer's
+// approval: a request was recorded, or one was already waiting). For pending,
+// memberToken is the token that becomes theirs once accepted.
+func (s *Store) JoinAsUser(ctx context.Context, user, token, name, phone string) (g *MyGroup, outcome, memberToken string, err error) {
 	if !validToken(token) {
-		return nil, false, ErrNotFound
+		return nil, "", "", ErrNotFound
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, false, err
+		return nil, "", "", err
 	}
 	defer tx.Rollback(ctx)
 	var id uuid.UUID
 	var status string
-	err = tx.QueryRow(ctx, `SELECT id, status FROM money_groups WHERE share_token = $1 FOR UPDATE`, token).Scan(&id, &status)
+	var approval bool
+	err = tx.QueryRow(ctx, `SELECT id, status, join_approval FROM money_groups WHERE share_token = $1 FOR UPDATE`, token).Scan(&id, &status, &approval)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, ErrNotFound
+		return nil, "", "", ErrNotFound
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, "", "", err
 	}
 	var already bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM money_group_members WHERE group_id = $1 AND user_id = $2)`, id, user).Scan(&already); err != nil {
-		return nil, false, err
+		return nil, "", "", err
 	}
+	outcome = "member"
 	if !already {
 		if status != "forming" {
-			return nil, false, ErrState
+			return nil, "", "", ErrState
+		}
+		if approval {
+			err := tx.QueryRow(ctx, `SELECT member_token FROM money_group_join_requests
+				WHERE group_id = $1 AND user_id = $2 AND status = 'pending'`, id, user).Scan(&memberToken)
+			if errors.Is(err, pgx.ErrNoRows) {
+				if memberToken, err = addJoinRequest(ctx, tx, id, name, phone, &user); err != nil {
+					return nil, "", "", err
+				}
+				if err := tx.Commit(ctx); err != nil {
+					return nil, "", "", err
+				}
+				return nil, "pending", memberToken, nil
+			}
+			if err != nil {
+				return nil, "", "", err
+			}
+			return nil, "pending-again", memberToken, nil
 		}
 		if _, err := addMember(ctx, tx, id, name, phone, "link", &user); err != nil {
-			return nil, false, err
+			return nil, "", "", err
 		}
 		if err := tx.Commit(ctx); err != nil {
-			return nil, false, err
+			return nil, "", "", err
 		}
+		outcome = "joined"
 	}
 	g, err = s.MyGroup(ctx, user, id)
-	return g, !already, err
+	return g, outcome, "", err
 }
 
 // GroupOwner returns a group's organizer account, id, name and member count,

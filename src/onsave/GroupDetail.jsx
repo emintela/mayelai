@@ -88,6 +88,57 @@ const nameWithYou = (m, g, t) => (g.you?.id === m.id ? `${m.name} ${t("osYouSuff
 
 // ---------- forming ----------
 
+// The organizer's pending requests to join, with Accept / Decline.
+function JoinRequests({ g, act }) {
+  const api = useApi();
+  const t = useT();
+  const [list, setList] = useState([]);
+  const [busy, setBusy] = useState(null);
+  const count = g.member_count;
+  useEffect(() => {
+    api
+      .joinRequests(g.id)
+      .then((d) => setList(d.requests))
+      .catch(() => setList([]));
+  }, [api, g.id, count, g.join_approval]);
+  if (!list.length) return null;
+  const decide = async (r, decision) => {
+    setBusy(r.id);
+    const ok = await act(async () => (await api.decideJoinRequest(g.id, r.id, decision)).group);
+    if (ok) setList((l) => l.filter((x) => x.id !== r.id));
+    setBusy(null);
+  };
+  return (
+    <section className={cn(card, "space-y-3 border-os-warn/40 p-4")}>
+      <h2 className="text-[15px] font-bold">
+        {t("svRequests")} <span className="text-os-muted">{list.length}</span>
+      </h2>
+      <ul className="divide-y divide-os-line-soft">
+        {list.map((r) => (
+          <li key={r.id} className="flex items-center gap-3 py-2.5">
+            <Avatar name={r.name} size={36} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-semibold">{r.name}</span>
+              <span className="block truncate text-xs text-os-muted">{[r.phone, r.has_app && t("svHasApp")].filter(Boolean).join(" · ")}</span>
+            </span>
+            <button type="button" disabled={busy === r.id} onClick={() => decide(r, "decline")} className={smallBtn}>
+              {t("svDecline")}
+            </button>
+            <button
+              type="button"
+              disabled={busy === r.id}
+              onClick={() => decide(r, "accept")}
+              className="inline-flex min-h-9 items-center rounded-full bg-os-btn px-3 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              {t("svAccept")}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Forming({ g, act, created }) {
   const api = useApi();
   const t = useT();
@@ -155,6 +206,24 @@ function Forming({ g, act, created }) {
           </span>
         </label>
       )}
+      {organizer && (
+        <label className={cn(card, "flex cursor-pointer items-start gap-3 p-4")}>
+          <input
+            type="checkbox"
+            checked={!!g.join_approval}
+            onChange={(e) => {
+              const on = e.target.checked;
+              act(() => api.updateGroup(g.id, { join_approval: on }));
+            }}
+            className="mt-0.5 h-5 w-5 accent-[#5a3fd4]"
+          />
+          <span>
+            <span className="block text-[15px] font-semibold">{t("svApprove")}</span>
+            <span className="block text-[13px] text-os-muted">{t("svApproveBody")}</span>
+          </span>
+        </label>
+      )}
+      {organizer && <JoinRequests g={g} act={act} />}
       {!organizer && <p className={cn(card, "p-4 text-sm text-os-muted")}>{t("osWaitingStart", { owner: g.owner_name || t("osOrganizer") })}</p>}
 
       <section className={cn(card, "space-y-3 p-4")}>

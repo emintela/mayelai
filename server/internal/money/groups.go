@@ -64,9 +64,11 @@ type Group struct {
 	CurrentRound int       `json:"current_round"` // first round not paid out (0 while forming)
 	CreatedAt    time.Time `json:"created_at"`
 	// Friends of the organizer see it under "Friends' groups" while it's getting ready.
-	FriendsCanSee bool     `json:"friends_can_see"`
-	Members       []Member `json:"members"`
-	Rounds        []Round  `json:"rounds"`
+	FriendsCanSee bool `json:"friends_can_see"`
+	// New members need the organizer's approval.
+	JoinApproval bool     `json:"join_approval"`
+	Members      []Member `json:"members"`
+	Rounds       []Round  `json:"rounds"`
 }
 
 type NewGroup struct {
@@ -80,6 +82,8 @@ type NewGroup struct {
 	IncludeMe bool `json:"include_me"`
 	// Friends see it under "Friends' groups" while it's getting ready (default yes).
 	FriendsCanSee *bool `json:"friends_can_see"`
+	// New members need the organizer's approval (default no).
+	JoinApproval bool `json:"join_approval"`
 }
 
 type GroupPatch struct {
@@ -89,6 +93,7 @@ type GroupPatch struct {
 	Currency      *string `json:"currency"`  // forming only
 	Frequency     *string `json:"frequency"` // forming only
 	FriendsCanSee *bool   `json:"friends_can_see"`
+	JoinApproval  *bool   `json:"join_approval"`
 }
 
 // RoundDate returns the date of round n (1-based): start + (n-1) periods.
@@ -114,13 +119,13 @@ func newMemberToken() string { return newToken() }
 // ---------- store: organizer ----------
 
 const groupCols = `g.id, g.owner_name, g.name, g.rules, g.currency, g.amount_cents, g.frequency, g.status,
-	g.start_date, g.share_token, g.created_at, g.friends_can_see`
+	g.start_date, g.share_token, g.created_at, g.friends_can_see, g.join_approval`
 
 func scanGroup(row pgx.Row) (*Group, error) {
 	var g Group
 	var start *time.Time
 	err := row.Scan(&g.ID, &g.OwnerName, &g.Name, &g.Rules, &g.Currency, &g.AmountCents, &g.Frequency, &g.Status,
-		&start, &g.ShareToken, &g.CreatedAt, &g.FriendsCanSee)
+		&start, &g.ShareToken, &g.CreatedAt, &g.FriendsCanSee, &g.JoinApproval)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -328,9 +333,10 @@ func (s *Store) CreateGroup(ctx context.Context, owner string, n NewGroup, maxAc
 	}
 	var id uuid.UUID
 	friends := n.FriendsCanSee == nil || *n.FriendsCanSee
-	if err := tx.QueryRow(ctx, `INSERT INTO money_groups (owner_id, owner_name, name, rules, currency, amount_cents, frequency, share_token, friends_can_see)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		owner, ownerName, name, rules, currency, cents, frequency, newToken(), friends).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO money_groups (owner_id, owner_name, name, rules, currency, amount_cents, frequency, share_token,
+			friends_can_see, join_approval)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+		owner, ownerName, name, rules, currency, cents, frequency, newToken(), friends, n.JoinApproval).Scan(&id); err != nil {
 		return nil, err
 	}
 	if n.IncludeMe {
@@ -359,6 +365,10 @@ func (s *Store) UpdateGroup(ctx context.Context, owner string, id uuid.UUID, p G
 	name, rules, cur, freq, cents, friends := g.Name, g.Rules, g.Currency, g.Frequency, g.AmountCents, g.FriendsCanSee
 	if p.FriendsCanSee != nil {
 		friends = *p.FriendsCanSee
+	}
+	approval := g.JoinApproval
+	if p.JoinApproval != nil {
+		approval = *p.JoinApproval
 	}
 	if p.Name != nil {
 		if name, err = cleanText(*p.Name, 120, "Group name"); err != nil {
@@ -391,7 +401,8 @@ func (s *Store) UpdateGroup(ctx context.Context, owner string, id uuid.UUID, p G
 		}
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE money_groups SET name = $3, rules = $4, currency = $5, frequency = $6,
-		amount_cents = $7, friends_can_see = $8, updated_at = now() WHERE id = $1 AND owner_id = $2`, id, owner, name, rules, cur, freq, cents, friends); err != nil {
+		amount_cents = $7, friends_can_see = $8, join_approval = $9, updated_at = now() WHERE id = $1 AND owner_id = $2`,
+		id, owner, name, rules, cur, freq, cents, friends, approval); err != nil {
 		return nil, err
 	}
 	return s.GetGroup(ctx, owner, id)
@@ -409,19 +420,32 @@ func lockGroup(ctx context.Context, tx pgx.Tx, owner string, id uuid.UUID) (stri
 
 // addMember appends a member at the end of the order; userID links an account (onSave) or is nil.
 func addMember(ctx context.Context, tx pgx.Tx, groupID uuid.UUID, name, phone, source string, userID *string) (string, error) {
+	return addMemberToken(ctx, tx, groupID, name, phone, source, userID, newMemberToken())
+}
+
+// validMember checks a new member's name and optional phone.
+func validMember(name, phone string) (string, *string, error) {
 	name, err := cleanText(name, 80, "Name")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if name == "" {
-		return "", invalid("Enter a name.")
+		return "", nil, invalid("Enter a name.")
 	}
 	var ph *string
 	if p := strings.TrimSpace(phone); p != "" {
 		if !phoneRe.MatchString(p) {
-			return "", invalid("Enter a valid phone number, for example +243 81 234 5678.")
+			return "", nil, invalid("Enter a valid phone number, for example +243 81 234 5678.")
 		}
 		ph = &p
+	}
+	return name, ph, nil
+}
+
+func addMemberToken(ctx context.Context, tx pgx.Tx, groupID uuid.UUID, name, phone, source string, userID *string, token string) (string, error) {
+	name, ph, err := validMember(name, phone)
+	if err != nil {
+		return "", err
 	}
 	var n int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM money_group_members WHERE group_id = $1`, groupID).Scan(&n); err != nil {
@@ -430,7 +454,6 @@ func addMember(ctx context.Context, tx pgx.Tx, groupID uuid.UUID, name, phone, s
 	if n >= maxGroupMembers {
 		return "", invalid("A group can have at most 50 members.")
 	}
-	token := newMemberToken()
 	_, err = tx.Exec(ctx, `INSERT INTO money_group_members (group_id, name, phone, position, member_token, source, user_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`, groupID, name, ph, n+1, token, source, userID)
 	return token, err
@@ -779,6 +802,8 @@ func (s *Store) RotateGroupLink(ctx context.Context, owner string, id uuid.UUID)
 type PublicGroup struct {
 	Group
 	You *Member `json:"you"`
+	// The visitor's request to join, when the group needs approval.
+	Request *JoinRequestStatus `json:"request,omitempty"`
 }
 
 func publicGroup(g *Group, memberToken string) *PublicGroup {
@@ -812,41 +837,60 @@ func (s *Store) PublicGroupByToken(ctx context.Context, token, memberToken strin
 	if err != nil {
 		return nil, err
 	}
-	return publicGroup(g, memberToken), nil
+	out := publicGroup(g, memberToken)
+	if out.You == nil && validToken(memberToken) {
+		var r JoinRequestStatus
+		err := s.pool.QueryRow(ctx, `SELECT name, status FROM money_group_join_requests WHERE group_id = $1 AND member_token = $2`,
+			g.ID, memberToken).Scan(&r.Name, &r.Status)
+		if err == nil {
+			out.Request = &r
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // Join adds the visitor as a member while the group is forming and returns
-// their personal token (to remember on their device).
-func (s *Store) Join(ctx context.Context, token, name, phone string) (*PublicGroup, string, error) {
+// their personal token (to remember on their device). When the group needs
+// approval it records a request instead (pending is true); the token becomes
+// their personal token once the organizer accepts.
+func (s *Store) Join(ctx context.Context, token, name, phone string) (g *PublicGroup, memberToken string, pending bool, err error) {
 	if !validToken(token) {
-		return nil, "", ErrNotFound
+		return nil, "", false, ErrNotFound
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	defer tx.Rollback(ctx)
 	var id uuid.UUID
 	var status string
-	err = tx.QueryRow(ctx, `SELECT id, status FROM money_groups WHERE share_token = $1 FOR UPDATE`, token).Scan(&id, &status)
+	var approval bool
+	err = tx.QueryRow(ctx, `SELECT id, status, join_approval FROM money_groups WHERE share_token = $1 FOR UPDATE`, token).Scan(&id, &status, &approval)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, "", ErrNotFound
+		return nil, "", false, ErrNotFound
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	if status != "forming" {
-		return nil, "", ErrState
+		return nil, "", false, ErrState
 	}
-	memberToken, err := addMember(ctx, tx, id, name, phone, "link", nil)
+	if approval {
+		memberToken, err = addJoinRequest(ctx, tx, id, name, phone, nil)
+		pending = true
+	} else {
+		memberToken, err = addMember(ctx, tx, id, name, phone, "link", nil)
+	}
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
-	g, err := s.PublicGroupByToken(ctx, token, memberToken)
-	return g, memberToken, err
+	g, err = s.PublicGroupByToken(ctx, token, memberToken)
+	return g, memberToken, pending, err
 }
 
 // MemberSaysPaid lets a member mark their own contribution for a round as

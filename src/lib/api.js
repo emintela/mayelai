@@ -72,6 +72,8 @@ export function useApi() {
       updateGroup: (id, patch) => request("patch", `/api/money/groups/${encodeURIComponent(id)}`, { data: patch }),
       deleteGroup: (id) => request("delete", `/api/money/groups/${encodeURIComponent(id)}`),
       groupAction: (id, action, body) => request("post", `/api/money/groups/${encodeURIComponent(id)}/${action}`, { data: body }),
+      joinRequests: (id) => request("get", `/api/money/groups/${encodeURIComponent(id)}/requests`),
+      decideJoinRequest: (id, rid, decision) => request("post", `/api/money/groups/${encodeURIComponent(id)}/requests/${rid}/${decision}`),
       removeMember: (id, mid) => request("delete", `/api/money/groups/${encodeURIComponent(id)}/members/${encodeURIComponent(mid)}`),
       // onSave (groups I organize or belong to)
       myGroups: () => request("get", "/api/onsave/groups"),

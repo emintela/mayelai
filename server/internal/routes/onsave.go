@@ -73,12 +73,19 @@ func registerOnSave(api fiber.Router, d Deps) {
 			return moneyError(c, err)
 		}
 		user := auth.UserID(c)
-		g, joined, err := d.Money.JoinAsUser(c.Context(), user, c.Params("token"), body.Name, body.Phone)
+		g, outcome, memberToken, err := d.Money.JoinAsUser(c.Context(), user, c.Params("token"), body.Name, body.Phone)
 		if err != nil {
 			return moneyError(c, err)
 		}
-		if joined {
-			notifyJoined(c.Context(), d, c.Params("token"), body.Name, user)
+		switch outcome {
+		case "joined":
+			notifyJoined(c.Context(), d, c.Params("token"), body.Name, user, false)
+		case "pending":
+			notifyJoined(c.Context(), d, c.Params("token"), body.Name, user, true)
+		}
+		if strings.HasPrefix(outcome, "pending") {
+			// Waiting for the organizer: the token becomes theirs once accepted.
+			return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"pending": true, "member_token": memberToken})
 		}
 		return c.JSON(g)
 	})
@@ -396,9 +403,9 @@ func activityMessage(it *money.FeedItem, lang string) push.Message {
 	return push.Message{Title: title, Body: body, URL: "/onsave/activity", Tag: "friend-" + it.ID}
 }
 
-// notifyJoined tells the organizer that someone joined their group (not when
-// the organizer is the one joining).
-func notifyJoined(ctx context.Context, d Deps, token, name, joiner string) {
+// notifyJoined tells the organizer that someone joined their group, or asks
+// to (not when the organizer is the one joining).
+func notifyJoined(ctx context.Context, d Deps, token, name, joiner string, asking bool) {
 	owner, id, group, members, err := d.Money.GroupOwner(ctx, token)
 	if err != nil || owner == "" || owner == joiner {
 		return
@@ -409,6 +416,14 @@ func notifyJoined(ctx context.Context, d Deps, token, name, joiner string) {
 		who := name
 		if who == "" {
 			who = pick(lang, "Someone", "Quelqu'un")
+		}
+		if asking {
+			return push.Message{
+				Title: pick(lang, who+" asks to join "+group, who+" demande à rejoindre "+group),
+				Body:  pick(lang, "Tap to accept or decline.", "Touchez pour accepter ou refuser."),
+				URL:   "/onsave/groups/" + id.String(),
+				Tag:   "joinreq-" + id.String(),
+			}
 		}
 		return push.Message{
 			Title: pick(lang, who+" joined "+group, who+" a rejoint "+group),

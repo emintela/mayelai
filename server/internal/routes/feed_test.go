@@ -565,3 +565,91 @@ func TestJoinAlerts(t *testing.T) {
 		t.Fatalf("join alerts: %d", n)
 	}
 }
+
+func TestJoinApproval(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice",
+		`{"owner_name":"Alice","name":"Mariage","rules":"","currency":"USD","amount":"50","frequency":"weekly","include_me":true,"join_approval":true}`)
+	if g["join_approval"] != true {
+		t.Fatalf("created: %+v", g["join_approval"])
+	}
+	id, token := g["id"].(string), g["share_token"].(string)
+
+	// Bob asks with his account: a request, not a membership.
+	st, out := req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	if st != 202 || out["pending"] != true || out["member_token"] == "" {
+		t.Fatalf("bob asks: %d %+v", st, out)
+	}
+	bobToken := out["member_token"].(string)
+	if m := pushes.waitFor(t, "Bob asks to join Mariage"); m.Body != "Tap to accept or decline." || m.URL != "/onsave/groups/"+id {
+		t.Fatalf("ask alert: %+v", m)
+	}
+	if st, again := req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`); st != 202 || again["member_token"] != bobToken {
+		t.Fatalf("ask again: %d %+v", st, again)
+	}
+	if st, _ := req(t, app, "GET", "/api/onsave/groups/"+id, "bob", ""); st != 404 {
+		t.Fatalf("bob sees the group before approval: %d", st)
+	}
+
+	// Carol asks without an account; her link shows the request.
+	st, j := memberReq(t, app, "POST", "/api/public/groups/"+token+"/join", "", `{"name":"Carol"}`)
+	if st != 201 || j["pending"] != true {
+		t.Fatalf("carol asks: %d %+v", st, j)
+	}
+	carolToken := j["member_token"].(string)
+	_, pg := memberReq(t, app, "GET", "/api/public/groups/"+token, carolToken, "")
+	if pg["you"] != nil || pg["request"].(map[string]any)["status"] != "pending" || pg["member_count"].(float64) != 1 {
+		t.Fatalf("carol's view: %+v", pg)
+	}
+	pushes.waitFor(t, "Carol asks to join Mariage")
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "asks to join"); n != 2 {
+		t.Fatalf("ask alerts: %d", n)
+	}
+
+	// Only the organizer sees and decides requests.
+	_, rl := req(t, app, "GET", "/api/money/groups/"+id+"/requests", "alice", "")
+	reqs := rl["requests"].([]any)
+	if len(reqs) != 2 || reqs[0].(map[string]any)["name"] != "Bob" || reqs[0].(map[string]any)["has_app"] != true || reqs[1].(map[string]any)["has_app"] != false {
+		t.Fatalf("requests: %+v", rl)
+	}
+	bobReq, carolReq := reqs[0].(map[string]any)["id"].(string), reqs[1].(map[string]any)["id"].(string)
+	if st, _ := req(t, app, "GET", "/api/money/groups/"+id+"/requests", "bob", ""); st != 404 {
+		t.Fatalf("bob lists requests: %d", st)
+	}
+	if st, _ := req(t, app, "POST", "/api/money/groups/"+id+"/requests/"+bobReq+"/accept", "bob", ""); st != 404 {
+		t.Fatalf("bob accepts himself: %d", st)
+	}
+
+	// Alice accepts Bob: he's a member and is told.
+	st, dec := req(t, app, "POST", "/api/money/groups/"+id+"/requests/"+bobReq+"/accept", "alice", "")
+	if st != 200 || dec["group"].(map[string]any)["member_count"].(float64) != 2 || dec["request"].(map[string]any)["status"] != "accepted" {
+		t.Fatalf("accept: %d %+v", st, dec)
+	}
+	if m := pushes.waitFor(t, "You're in Mariage!"); m.URL != "/onsave/groups/"+id {
+		t.Fatalf("accepted alert: %+v", m)
+	}
+	if st, bg := req(t, app, "GET", "/api/onsave/groups/"+id, "bob", ""); st != 200 || bg["you"] == nil {
+		t.Fatalf("bob after accept: %d %+v", st, bg)
+	}
+	if st, _ := req(t, app, "POST", "/api/money/groups/"+id+"/requests/"+bobReq+"/accept", "alice", ""); st != 409 {
+		t.Fatalf("accept twice: %d", st)
+	}
+
+	// Alice declines Carol: her link says so and she isn't a member.
+	req(t, app, "POST", "/api/money/groups/"+id+"/requests/"+carolReq+"/decline", "alice", "")
+	_, pg = memberReq(t, app, "GET", "/api/public/groups/"+token, carolToken, "")
+	if pg["you"] != nil || pg["request"].(map[string]any)["status"] != "declined" || pg["member_count"].(float64) != 2 {
+		t.Fatalf("carol declined: %+v", pg)
+	}
+
+	// Turning approval off: people join directly again.
+	req(t, app, "PATCH", "/api/money/groups/"+id, "alice", `{"join_approval":false}`)
+	if st, _ := memberReq(t, app, "POST", "/api/public/groups/"+token+"/join", "", `{"name":"Dan"}`); st != 201 {
+		t.Fatalf("dan joins: %d", st)
+	}
+	if _, pg := memberReq(t, app, "GET", "/api/public/groups/"+token, "", ""); pg["member_count"].(float64) != 3 {
+		t.Fatalf("after direct join: %+v", pg["member_count"])
+	}
+}

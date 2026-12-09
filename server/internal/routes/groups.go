@@ -11,6 +11,7 @@ import (
 
 	"mayelai/server/internal/auth"
 	"mayelai/server/internal/money"
+	"mayelai/server/internal/push"
 )
 
 // Likelemba groups.
@@ -97,6 +98,57 @@ func registerGroups(m fiber.Router, d Deps, aiLimiter fiber.Handler) {
 			return moneyError(c, err)
 		}
 		return c.SendStatus(fiber.StatusNoContent)
+	})
+	// Requests to join (groups that need approval).
+	g.Get("/:id/requests", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		list, err := d.Money.JoinRequests(c.Context(), auth.UserID(c), id)
+		if err != nil {
+			return moneyError(c, err)
+		}
+		return c.JSON(fiber.Map{"requests": list})
+	})
+	g.Post("/:id/requests/:rid/:decision", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		rid, err := loanID(c, "rid")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		decision := c.Params("decision")
+		if decision != "accept" && decision != "decline" {
+			return jsonError(c, fiber.StatusNotFound, "Not found.")
+		}
+		grp, r, err := d.Money.DecideJoinRequest(c.Context(), auth.UserID(c), id, rid, decision == "accept")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		if u := r.UserID(); u != "" {
+			name, owner := grp.Name, grp.OwnerName
+			accepted := r.Status == "accepted"
+			d.Push.Notify(u, func(lang string) push.Message {
+				if accepted {
+					return push.Message{
+						Title: pick(lang, "You're in "+name+"!", "Vous faites partie de "+name+" !"),
+						Body:  pick(lang, owner+" accepted your request. Tap to see the group.", owner+" a accepté votre demande. Touchez pour voir le groupe."),
+						URL:   "/onsave/groups/" + grp.ID.String(),
+						Tag:   "joinreq-" + grp.ID.String(),
+					}
+				}
+				return push.Message{
+					Title: pick(lang, "Your request to join "+name+" wasn't accepted", "Votre demande pour rejoindre "+name+" n'a pas été acceptée"),
+					Body:  pick(lang, "You can still start your own group.", "Vous pouvez toujours créer votre propre groupe."),
+					URL:   "/onsave/save",
+					Tag:   "joinreq-" + grp.ID.String(),
+				}
+			})
+		}
+		return c.JSON(fiber.Map{"group": grp, "request": r})
 	})
 	g.Post("/:id/members", withID(func(c fiber.Ctx, id uuid.UUID) (*money.Group, error) {
 		var body struct {
@@ -209,12 +261,12 @@ func registerPublicGroups(app *fiber.App, d Deps) {
 		if err := decodeStrict(c, &body); err != nil {
 			return moneyError(c, err)
 		}
-		grp, memberToken, err := d.Money.Join(c.Context(), c.Params("token"), body.Name, body.Phone)
+		grp, memberToken, pending, err := d.Money.Join(c.Context(), c.Params("token"), body.Name, body.Phone)
 		if err != nil {
 			return moneyError(c, err)
 		}
-		notifyJoined(c.Context(), d, c.Params("token"), body.Name, "")
-		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"group": grp, "member_token": memberToken})
+		notifyJoined(c.Context(), d, c.Params("token"), body.Name, "", pending)
+		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"group": grp, "member_token": memberToken, "pending": pending})
 	})
 	app.Post("/api/public/groups/:token/paid", limit(20), func(c fiber.Ctx) error {
 		var body struct {
