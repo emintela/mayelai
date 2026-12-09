@@ -85,6 +85,59 @@ func registerOnSave(api fiber.Router, d Deps) {
 		}
 		return c.JSON(fiber.Map{"group_id": id})
 	})
+	// Activity feed (privacy applied on the server).
+	//	GET /api/onsave/feed?filter=all|friends|groups|mine
+	//	GET|PUT /api/onsave/feed/settings          {visibility, show_amounts}
+	//	PUT /api/onsave/feed/requests/:id          {visibility}  "" = my setting
+	o.Get("/feed", func(c fiber.Ctx) error {
+		user := auth.UserID(c)
+		items, err := d.Money.Feed(c.Context(), user, c.Query("filter"), 80)
+		if err != nil {
+			return internal(c, err)
+		}
+		settings, err := d.Money.FeedSettings(c.Context(), user)
+		if err != nil {
+			return internal(c, err)
+		}
+		return c.JSON(fiber.Map{"items": items, "settings": settings})
+	})
+	o.Get("/feed/settings", func(c fiber.Ctx) error {
+		s, err := d.Money.FeedSettings(c.Context(), auth.UserID(c))
+		if err != nil {
+			return internal(c, err)
+		}
+		return c.JSON(s)
+	})
+	o.Put("/feed/settings", func(c fiber.Ctx) error {
+		var body struct {
+			Visibility  string `json:"visibility"`
+			ShowAmounts bool   `json:"show_amounts"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return moneyError(c, err)
+		}
+		s, err := d.Money.SetFeedSettings(c.Context(), auth.UserID(c), body.Visibility, body.ShowAmounts)
+		if err != nil {
+			return moneyError(c, err)
+		}
+		return c.JSON(s)
+	})
+	o.Put("/feed/requests/:id", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		var body struct {
+			Visibility string `json:"visibility"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return moneyError(c, err)
+		}
+		if err := d.Money.SetRequestFeed(c.Context(), auth.UserID(c), id, body.Visibility); err != nil {
+			return moneyError(c, err)
+		}
+		return c.JSON(fiber.Map{"ok": true})
+	})
 	o.Get("/activity", func(c fiber.Ctx) error {
 		events, err := d.Money.Activity(c.Context(), auth.UserID(c), 60)
 		if err != nil {

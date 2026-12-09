@@ -128,7 +128,7 @@ function QuickActions() {
     ["/onsave/new", UserPlus, t("saveCreateGroup")],
     ["/onsave/money/send?mode=request", Send, t("saveRequest")],
     ["/onsave/money/send?mode=send", ArrowLeftRight, t("saveSend")],
-    ["/onsave/collections", HeartHandshake, t("saveCollections")],
+    ["/onsave/money/send?mode=request&kind=help", HeartHandshake, t("plusHelp")],
   ];
   return (
     <section>

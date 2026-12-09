@@ -169,6 +169,8 @@ type NewRequest struct {
 	// Borrow only: interest the asker offers to pay ("", "percent", "fixed").
 	Interest      string `json:"interest"`
 	InterestValue string `json:"interest_value"`
+	// How the owner appears on it in the activity feed ("" = their setting).
+	Visibility string `json:"visibility"`
 }
 
 type validRecipient struct {
@@ -277,6 +279,9 @@ func (s *Store) CreateRequests(ctx context.Context, owner string, n NewRequest, 
 	if err != nil {
 		return nil, err
 	}
+	if n.Visibility != "" && !FeedVisibilities[n.Visibility] {
+		return nil, invalid("Choose who can see this.")
+	}
 	var splitID *uuid.UUID
 	if n.Split {
 		id := uuid.New()
@@ -297,16 +302,16 @@ func (s *Store) CreateRequests(ctx context.Context, owner string, n NewRequest, 
 		var id uuid.UUID
 		err := tx.QueryRow(ctx, `
 			INSERT INTO money_requests (owner_id, owner_name, kind, counterparty_name, counterparty_phone, counterparty_user_id,
-				amount_cents, currency, note, due_on, status, method, split_id, share_token, sent_at, interest_kind, interest_value)
+				amount_cents, currency, note, due_on, status, method, split_id, share_token, sent_at, interest_kind, interest_value, owner_feed)
 			VALUES ($1, $2, $3, $4, $5,
 				(SELECT r.counterparty_user_id FROM money_requests r
 				 WHERE r.owner_id = $1 AND r.counterparty_user_id IS NOT NULL AND $5::text IS NOT NULL
 				   AND regexp_replace(r.counterparty_phone, '[^0-9]', '', 'g') = regexp_replace($5::text, '[^0-9]', '', 'g')
 				 ORDER BY r.created_at DESC LIMIT 1),
-				$6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+				$6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 			RETURNING id`,
 			owner, ownerName, n.Kind, p.name, p.phone, p.cents, currency, note, due, status, method, splitID, newToken(), sentAt,
-			interest.Kind, interest.Value).Scan(&id)
+			interest.Kind, interest.Value, n.Visibility).Scan(&id)
 		if err != nil {
 			return nil, err
 		}

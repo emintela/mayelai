@@ -80,6 +80,11 @@ export function useApi() {
       joinGroup: (token, body) => request("post", `/api/onsave/join/${encodeURIComponent(token)}`, { data: body }),
       claimMember: (token, memberToken) => request("post", "/api/onsave/claim", { data: { token, member_token: memberToken } }),
       activity: () => request("get", "/api/onsave/activity"),
+      // Activity feed (privacy applied on the server)
+      feed: (filter = "all") => request("get", `/api/onsave/feed?filter=${encodeURIComponent(filter)}`),
+      feedSettings: () => request("get", "/api/onsave/feed/settings"),
+      saveFeedSettings: (body) => request("put", "/api/onsave/feed/settings", { data: body }),
+      setRequestFeed: (id, visibility) => request("put", `/api/onsave/feed/requests/${id}`, { data: { visibility } }),
       // Money requests (request / give) and how people pay you
       listRequests: () => request("get", "/api/money/requests"),
       createRequests: (body) => request("post", "/api/money/requests", { data: body }),

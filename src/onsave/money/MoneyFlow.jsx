@@ -70,7 +70,10 @@ export default function MoneyFlow() {
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
-  const [kind, setKind] = useState(KINDS[mode][0]);
+  const kindParam = params.get("kind");
+  const startKind = KINDS[mode].includes(kindParam) ? kindParam : KINDS[mode][0];
+  const [kind, setKind] = useState(startKind);
+  const [feedVis, setFeedVis] = useState(""); // "" = my Activity setting
   const [split, setSplit] = useState(false);
   const [includeMe, setIncludeMe] = useState(true);
   const [due, setDue] = useState("");
@@ -87,7 +90,7 @@ export default function MoneyFlow() {
   useEffect(() => {
     if (!ownerName && user?.firstName) setOwnerName(user.firstName);
   }, [user, ownerName]);
-  useEffect(() => setKind(KINDS[mode][0]), [mode]);
+  useEffect(() => setKind(startKind), [startKind]);
 
   const cents = toCents(amount);
   // Asking for help "as a loan" is a borrow request.
@@ -150,6 +153,7 @@ export default function MoneyFlow() {
           split: splitting,
           include_me: splitting && includeMe,
           method: kind === "gift" ? method : "",
+          visibility: feedVis,
           today: todayISO(),
           ...interest,
         });
@@ -401,6 +405,19 @@ export default function MoneyFlow() {
         <span className={label}>{t("osmNote")}</span>
         <input id="flow-note" maxLength={300} placeholder={t("osmNotePh")} value={note} onChange={(e) => setNote(e.target.value)} className={field} />
       </label>
+      {kind !== "lend" && (
+        <label className="block">
+          <span className={label}>{t("fdFlowWho")}</span>
+          <select id="flow-feed" value={feedVis} onChange={(e) => setFeedVis(e.target.value)} className={field}>
+            <option value="">{t("fdItemDefault")}</option>
+            {["everyone", "hide_name", "private"].map((v) => (
+              <option key={v} value={v}>
+                {t(`fdShort_${v}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="block">
         <span className={label}>{t("osmYourName")}</span>
         <input id="flow-owner" maxLength={80} value={ownerName} onChange={(e) => setOwnerName(e.target.value)} className={field} />

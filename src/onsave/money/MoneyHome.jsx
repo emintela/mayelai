@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { ArrowDownLeft, ArrowUpRight, Delete, Loader2, Sparkles } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { ArrowDownLeft, ArrowUpRight, ChevronLeft, Delete, Loader2, Sparkles } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { CURRENCIES, dueLabel, todayISO } from "@/lib/money";
 import { cn } from "@/lib/utils";
-import { MoneySwitch } from "../FamilyMoney";
-import { Avatar, Chip, ErrorNote, LinkCard, Spinner, card, field, money } from "../ui";
+import { Avatar, Chip, ErrorNote, LinkCard, Spinner, card, field, iconBtn, money } from "../ui";
 import { ForMeRow, KindIcon, MineRow, balances, forMeNeedsYou, ownerReceives } from "./shared";
 
 const CUR_KEY = "onsave.currency";
@@ -227,7 +226,13 @@ export default function MoneyHome() {
 
   return (
     <div className="space-y-5 pt-2">
-      <MoneySwitch />
+      {/* Money lives under Activity now; collections are no longer offered. */}
+      <header className="flex items-center gap-3">
+        <Link to="/onsave/activity" aria-label={t("osActivity")} className={iconBtn}>
+          <ChevronLeft className="h-5 w-5" />
+        </Link>
+        <h1 className="os-display text-[28px] font-extrabold">{t("money")}</h1>
+      </header>
       <Pad />
       <ErrorNote>{error}</ErrorNote>
       {!data && !error && <Spinner />}

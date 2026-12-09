@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { Check, Clock, RefreshCw, UserPlus } from "lucide-react";
+import { Fragment, useCallback, useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Check, EyeOff, HandCoins, Lock, Plus, ShieldCheck, Users, X } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { Avatar, ErrorNote, Spinner, card, money } from "./ui";
+import { Avatar, ErrorNote, Spinner, btnBrand, card, iconBtn, money } from "./ui";
+
+// Activity: one Venmo-style feed of requests, loans, gifts, help and
+// likelemba rounds, with the person's groups on top. Privacy is applied by the
+// server; this page only words what it receives.
 
 const SEEN = "onsave.activitySeen";
 export function lastSeenActivity() {
@@ -15,103 +19,443 @@ export function lastSeenActivity() {
   }
 }
 
-function sentence(e, t, lang) {
-  const amount = money(e.amount_cents, e.currency, lang);
-  const v = { who: e.who, group: e.group_name, amount, n: e.round };
-  switch (e.kind) {
-    case "joined":
-      return t(e.you ? "osEvJoinedYou" : "osEvJoined", v);
-    case "sent": {
-      const s = t(e.you ? "osEvSentYou" : "osEvSent", v);
-      return e.method ? `${s} ${t("osEvByMethod", { method: e.method })}` : s;
-    }
-    case "received":
-      return t(e.you ? "osEvReceivedYou" : "osEvReceived", v);
-    default:
-      return t(e.you ? "osEvPayoutYou" : "osEvPayout", v);
-  }
+export const VISIBILITIES = ["everyone", "hide_name", "private"];
+const VIS_ICON = { everyone: Users, hide_name: EyeOff, private: Lock };
+const FILTERS = [
+  ["all", "fdFilterAll"],
+  ["friends", "fdFilterFriends"],
+  ["groups", "fdFilterGroups"],
+  ["mine", "fdFilterMine"],
+];
+
+// ---------- wording ----------
+
+function sentenceKey(it) {
+  const you = it.who_you ? "You" : it.with_you ? "WithYou" : "";
+  if (it.group) return { joined: "fdJoined", paid: "fdPaid", payout: "fdPayout" }[it.kind] + (it.who_you ? "You" : "");
+  if (it.kind === "gift") return "fdGift" + you;
+  if (it.kind === "repaid") return "fdRepaid" + you;
+  const base = { borrow: "fdBorrow", help: "fdHelp", owed: "fdOwed" }[it.kind] || "fdOwed";
+  return base + (it.done ? "Done" : "Open") + you;
 }
 
-function EventIcon({ e }) {
-  const box = "flex h-9 w-9 shrink-0 items-center justify-center rounded-full";
-  if (e.kind === "received") return <span className={cn(box, "bg-os-money-soft text-os-money")}><Check className="h-[18px] w-[18px]" strokeWidth={2.6} /></span>;
-  if (e.kind === "payout") return <span className={cn(box, "bg-os-deep text-os-mint")}><RefreshCw className="h-[18px] w-[18px]" /></span>;
-  if (e.kind === "sent" && e.you) return <span className={cn(box, "bg-os-warn-soft text-os-warn")}><Clock className="h-[18px] w-[18px]" /></span>;
-  if (e.kind === "joined" && e.you) return <span className={cn(box, "bg-os-brand-soft text-os-brand")}><UserPlus className="h-[18px] w-[18px]" /></span>;
-  return <Avatar name={e.who} size={36} />;
+// Fills a sentence, names in bold; a hidden person is "Someone".
+function Sentence({ it }) {
+  const t = useT();
+  const template = t(sentenceKey(it));
+  const name = (n, hidden, first) => (hidden || !n ? <span className="font-semibold text-os-muted">{t(first ? "fdSomeone" : "fdSomeoneLower")}</span> : <b className="font-semibold">{n}</b>);
+  const parts = template.split(/(\{\w+\})/);
+  return (
+    <>
+      {parts.map((p, i) => {
+        const first = i === 1 && parts[0] === "";
+        if (p === "{who}") return <Fragment key={i}>{name(it.who, it.who_hidden, first)}</Fragment>;
+        if (p === "{with}") return <Fragment key={i}>{name(it.with, it.with_hidden, first)}</Fragment>;
+        if (p === "{group}") return <b key={i} className="font-semibold">{it.group_name}</b>;
+        if (p === "{n}") return <Fragment key={i}>{it.round ?? ""}</Fragment>;
+        return <Fragment key={i}>{p}</Fragment>;
+      })}
+    </>
+  );
 }
 
-function bucket(at) {
-  const d = new Date(at);
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  if (d >= startOfToday) return "osToday";
-  if (d >= new Date(startOfToday.getTime() - 6 * 86400000)) return "osThisWeek";
-  return "osEarlier";
+// Who receives / pays, to sign your own amounts.
+function direction(it) {
+  const receiver = it.group ? (it.kind === "payout" ? "who" : "") : ["gift", "repaid"].includes(it.kind) ? "with" : "who";
+  const payer = it.group ? (it.kind === "paid" ? "who" : "") : ["gift", "repaid"].includes(it.kind) ? "who" : "with";
+  const you = (side) => (side === "who" ? it.who_you : side === "with" ? it.with_you : false);
+  if (!it.mine || !it.done) return 0;
+  if (you(receiver)) return 1;
+  if (you(payer)) return -1;
+  return 0;
 }
 
 function when(at, lang) {
   const d = new Date(at);
   const locale = lang === "fr" ? "fr-FR" : "en-US";
-  if (bucket(at) === "osToday") return d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
-  if (bucket(at) === "osThisWeek") return d.toLocaleDateString(locale, { weekday: "short" });
+  const mins = Math.round((Date.now() - d.getTime()) / 60000);
+  if (mins < 60) return lang === "fr" ? `${Math.max(mins, 1)} min` : `${Math.max(mins, 1)}m`;
+  if (mins < 24 * 60) return lang === "fr" ? `${Math.round(mins / 60)} h` : `${Math.round(mins / 60)}h`;
+  if (mins < 6 * 24 * 60) return d.toLocaleDateString(locale, { weekday: "short" });
   return d.toLocaleDateString(locale, { day: "numeric", month: "short" });
 }
+
+const TAG_TONE = {
+  borrow: "bg-[#e7f1fb] text-[#1d4f8a] dark:bg-[#1d2a44] dark:text-[#9cc3f0]",
+  repaid: "bg-os-money-soft text-os-money",
+  help: "bg-[#fbebeb] text-[#8f1d38] dark:bg-[#3a1a24] dark:text-[#f2a5b6]",
+  owed: "bg-os-brand-soft text-os-brand-ink",
+  gift: "bg-os-warn-soft text-os-warn",
+  group: "bg-os-money-soft text-os-money",
+};
+
+// ---------- privacy ----------
+
+function Sheet({ title, onClose, children }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const t = useT();
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col justify-end bg-black/40" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+        className="onsave mx-auto w-full max-w-lg space-y-3 rounded-t-[28px] bg-os-bg px-5 pt-3"
+        style={{ paddingBottom: "max(env(safe-area-inset-bottom), 20px)" }}
+      >
+        <span className="mx-auto block h-1.5 w-10 rounded-full bg-os-line" />
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="os-display text-xl font-extrabold">{title}</h2>
+          <button type="button" onClick={onClose} aria-label={t("osClose")} className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-os-line-soft">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function VisChoice({ v, selected, onPick, title, body }) {
+  const Icon = VIS_ICON[v] || ShieldCheck;
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      onClick={() => onPick(v)}
+      className={cn(
+        "flex w-full items-start gap-3 rounded-2xl border p-3.5 text-left transition",
+        selected ? "border-os-brand bg-os-brand-soft" : "border-os-line bg-os-card hover:border-os-brand/40"
+      )}
+    >
+      <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", selected ? "bg-os-btn text-white" : "bg-os-line-soft text-os-ink")}>
+        <Icon className="h-5 w-5" aria-hidden="true" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[15px] font-semibold">{title}</span>
+        {body && <span className="mt-0.5 block text-[13px] leading-snug text-os-muted">{body}</span>}
+      </span>
+      {selected && <Check className="mt-2 h-5 w-5 shrink-0 text-os-brand" aria-hidden="true" />}
+    </button>
+  );
+}
+
+export function PrivacySheet({ settings, onClose, onSaved }) {
+  const t = useT();
+  const api = useApi();
+  const [vis, setVis] = useState(settings?.visibility || "hide_name");
+  const [amounts, setAmounts] = useState(!!settings?.show_amounts);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await api.saveFeedSettings({ visibility: vis, show_amounts: amounts }));
+      onClose();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet title={t("fdPrivTitle")} onClose={onClose}>
+      <p className="text-[13px] leading-snug text-os-muted">{t("fdPrivBody")}</p>
+      <div role="radiogroup" aria-label={t("fdPrivTitle")} className="space-y-2">
+        {VISIBILITIES.map((v) => (
+          <VisChoice key={v} v={v} selected={vis === v} onPick={setVis} title={t(`fdVis_${v}`)} body={t(`fdVisBody_${v}`)} />
+        ))}
+      </div>
+      <label className={cn("flex items-center gap-3 rounded-2xl border border-os-line bg-os-card p-3.5", vis === "private" && "opacity-50")}>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold">{t("fdShowAmounts")}</span>
+          <span className="block text-[13px] text-os-muted">{t("fdShowAmountsBody")}</span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          disabled={vis === "private"}
+          checked={amounts && vis !== "private"}
+          onChange={(e) => setAmounts(e.target.checked)}
+          className="h-6 w-11 shrink-0 cursor-pointer accent-[#0b7a55]"
+        />
+      </label>
+      <ErrorNote>{error}</ErrorNote>
+      <button type="button" onClick={save} disabled={busy} className={cn(btnBrand, "w-full")}>
+        {t("fdSave")}
+      </button>
+    </Sheet>
+  );
+}
+
+function ItemPrivacySheet({ it, settings, onClose, onChanged }) {
+  const t = useT();
+  const api = useApi();
+  const [error, setError] = useState(null);
+  const current = it.privacy_own ? it.privacy : "";
+  const pick = async (v) => {
+    setError(null);
+    try {
+      await api.setRequestFeed(it.request_id, v);
+      onChanged();
+      onClose();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  return (
+    <Sheet title={t("fdItemPriv")} onClose={onClose}>
+      <div role="radiogroup" aria-label={t("fdItemPriv")} className="space-y-2">
+        <VisChoice v="" selected={current === ""} onPick={pick} title={`${t("fdItemDefault")} · ${t(`fdShort_${settings?.visibility || "hide_name"}`)}`} />
+        {VISIBILITIES.map((v) => (
+          <VisChoice key={v} v={v} selected={current === v} onPick={pick} title={t(`fdShort_${v}`)} body={t(`fdVisBody_${v}`)} />
+        ))}
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+    </Sheet>
+  );
+}
+
+// ---------- parts ----------
+
+function GroupsStrip({ groups }) {
+  const t = useT();
+  const live = groups.filter((g) => g.status === "active" || g.status === "forming");
+  return (
+    <section aria-label={t("fdYourGroups")} className="space-y-2.5">
+      <div className="flex items-baseline justify-between">
+        <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-os-muted">{t("fdYourGroups")}</h2>
+        {groups.length > 0 && (
+          <Link to="/onsave/groups" className="text-[13px] font-semibold text-os-brand hover:underline">
+            {t("osSeeAll")}
+          </Link>
+        )}
+      </div>
+      <div className="-mx-5 flex gap-3 overflow-x-auto px-5 pb-1 [scrollbar-width:none]">
+        {live.slice(0, 10).map((g) => {
+          const total = g.rounds?.length || 0;
+          const done = g.rounds?.filter((r) => r.paid_out).length || 0;
+          return (
+            <Link key={g.id} to={`/onsave/groups/${g.id}`} className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 text-center">
+              <span className={cn("flex h-[62px] w-[62px] items-center justify-center rounded-full border-[3px] p-[3px]", g.status === "active" ? "border-os-mint" : "border-os-warn/60")}>
+                <span className="flex h-full w-full items-center justify-center rounded-full bg-os-deep font-['Montserrat',sans-serif] text-[15px] font-extrabold text-white">
+                  {g.name
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map((w) => w[0]?.toUpperCase())
+                    .join("")}
+                </span>
+              </span>
+              <span className="line-clamp-2 text-[12px] font-semibold leading-tight">{g.name}</span>
+              <span className="-mt-1 text-[11px] text-os-muted">{g.status === "active" && total ? `${done}/${total}` : t(`osStatus_${g.status}`)}</span>
+            </Link>
+          );
+        })}
+        <Link to="/onsave/new" className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 text-center">
+          <span className="flex h-[62px] w-[62px] items-center justify-center rounded-full border-2 border-dashed border-os-line bg-os-card text-os-brand">
+            <Plus className="h-6 w-6" aria-hidden="true" />
+          </span>
+          <span className="text-[12px] font-semibold leading-tight">{t("fdNewGroup")}</span>
+        </Link>
+      </div>
+    </section>
+  );
+}
+
+function Leading({ it }) {
+  if (it.group) {
+    const initials = (it.group_name || "?")
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase())
+      .join("");
+    return <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-os-deep text-[13px] font-extrabold text-white">{initials}</span>;
+  }
+  // The other side when it's you, else the person who acted.
+  const showWith = it.who_you || (it.who_hidden && !it.with_hidden);
+  const name = showWith ? it.with : it.who;
+  const hidden = showWith ? it.with_hidden : it.who_hidden;
+  if (hidden || !name)
+    return (
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-os-line-soft text-os-muted">
+        <EyeOff className="h-5 w-5" aria-hidden="true" />
+      </span>
+    );
+  return <Avatar name={name} size={44} />;
+}
+
+function FeedRow({ it, onPrivacy }) {
+  const t = useT();
+  const lang = useLang();
+  const dir = direction(it);
+  const tag = it.group ? "group" : it.kind;
+  const body = (
+    <>
+      <Leading it={it} />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-start gap-2">
+          <span className="min-w-0 flex-1 text-[15px] leading-snug">
+            <Sentence it={it} />
+          </span>
+          {it.amount_cents != null && (
+            <span className={cn("shrink-0 whitespace-nowrap text-[15px] font-bold", dir > 0 ? "text-os-money" : dir < 0 ? "text-os-ink" : "text-os-muted")}>
+              {dir > 0 ? "+" : dir < 0 ? "−" : ""}
+              {money(it.amount_cents, it.currency, lang)}
+            </span>
+          )}
+        </span>
+        <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-os-muted">
+          <span>{when(it.at, lang)}</span>
+          <span aria-hidden="true">·</span>
+          <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-bold", TAG_TONE[tag])}>{t(`fdTag_${tag}`)}</span>
+          {it.group && it.round ? <span>· {t("fdRound", { n: it.round })}</span> : null}
+          {it.needs_you && <span className="rounded-full bg-os-warn-soft px-2 py-0.5 text-[11px] font-bold text-os-warn">{t("fdNeedsYou")}</span>}
+        </span>
+        {it.note && <span className="mt-1.5 block text-[15px] leading-snug">{it.note}</span>}
+      </span>
+    </>
+  );
+  const Icon = VIS_ICON[it.privacy] || ShieldCheck;
+  return (
+    <li className="border-b border-os-line-soft last:border-b-0">
+      {it.link ? (
+        <Link to={it.link} className="flex gap-3 px-4 pb-2 pt-3.5 transition hover:bg-os-line-soft">
+          {body}
+        </Link>
+      ) : (
+        <div className="flex gap-3 px-4 py-3.5">{body}</div>
+      )}
+      {it.request_id && (
+        <div className="flex justify-end px-4 pb-2.5">
+          <button
+            type="button"
+            onClick={() => onPrivacy(it)}
+            aria-label={`${t("fdItemPriv")} ${t(`fdShort_${it.privacy}`)}`}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-os-line bg-os-card px-3 text-xs font-semibold text-os-muted hover:text-os-ink"
+          >
+            <Icon className="h-3.5 w-3.5" aria-hidden="true" /> {t(`fdShort_${it.privacy}`)}
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+// ---------- page ----------
 
 export default function Activity() {
   const api = useApi();
   const t = useT();
-  const lang = useLang();
-  const [events, setEvents] = useState(null);
+  const [params, setParams] = useSearchParams();
+  const [filter, setFilter] = useState("all");
+  const [feed, setFeed] = useState(null);
+  const [groups, setGroups] = useState(null);
   const [error, setError] = useState(null);
-  useEffect(() => {
+  const [privacy, setPrivacy] = useState(params.get("privacy") === "1");
+  const [itemPriv, setItemPriv] = useState(null);
+
+  const load = useCallback(() => {
     api
-      .activity()
+      .feed(filter)
       .then((d) => {
-        setEvents(d.events);
+        setFeed(d);
         try {
-          if (d.events[0]) localStorage.setItem(SEEN, d.events[0].at);
+          const newest = d.items.reduce((m, it) => (it.at > m ? it.at : m), "");
+          if (newest && newest > lastSeenActivity()) localStorage.setItem(SEEN, newest);
         } catch {
           /* ignore */
         }
       })
       .catch((e) => setError(errorText(e)));
+  }, [api, filter]);
+  useEffect(load, [load]);
+  useEffect(() => {
+    api
+      .myGroups()
+      .then((d) => setGroups(d.groups))
+      .catch(() => setGroups([]));
   }, [api]);
 
-  const groups = [];
-  for (const e of events ?? []) {
-    const b = bucket(e.at);
-    if (!groups.length || groups[groups.length - 1].b !== b) groups.push({ b, items: [] });
-    groups[groups.length - 1].items.push(e);
-  }
+  const closePrivacy = useCallback(() => {
+    setPrivacy(false);
+    if (params.get("privacy")) setParams({}, { replace: true });
+  }, [params, setParams]);
+  const closeItem = useCallback(() => setItemPriv(null), []);
+  const settings = feed?.settings;
+  const items = feed?.items ?? [];
 
   return (
     <div className="space-y-4 pt-2">
-      <h1 className="os-display text-[28px] font-extrabold">{t("osActivity")}</h1>
-      <ErrorNote>{error}</ErrorNote>
-      {!events && !error && <Spinner />}
-      {events?.length === 0 && <p className="py-10 text-center text-sm text-os-muted">{t("osNoActivity")}</p>}
-      {groups.map(({ b, items }) => (
-        <section key={b} className="space-y-2">
-          <h2 className="px-1 pt-1 text-xs font-semibold uppercase tracking-[0.08em] text-os-muted">{t(b)}</h2>
-          <ul className={cn(card, "divide-y divide-os-line-soft overflow-hidden")}>
-            {items.map((e, i) => (
-              <li key={i}>
-                <Link to={`/onsave/groups/${e.group_id}`} className="flex gap-3 px-4 py-3.5 transition hover:bg-os-line-soft">
-                  <EventIcon e={e} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm leading-snug">{sentence(e, t, lang)}</p>
-                    <p className="mt-0.5 truncate text-xs text-os-muted">
-                      {e.group_name}
-                      {e.round ? ` · ${t("osRoundShort", { n: e.round })}` : ""} · {when(e.at, lang)}
-                    </p>
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ul>
+      <header className="flex items-center gap-2">
+        <h1 className="os-display flex-1 text-[28px] font-extrabold">{t("osActivity")}</h1>
+        <Link to="/onsave/money" aria-label={t("fdMoney")} className={iconBtn}>
+          <HandCoins className="h-5 w-5" />
+        </Link>
+        <button type="button" onClick={() => setPrivacy(true)} aria-label={t("fdPrivacy")} className={iconBtn}>
+          <ShieldCheck className="h-5 w-5" />
+        </button>
+      </header>
+
+      {groups && <GroupsStrip groups={groups} />}
+
+      {settings && !settings.chosen && (
+        <section className={cn(card, "flex items-center gap-3 p-4")}>
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-os-brand-soft text-os-brand">
+            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold">{t("fdPrompt")}</span>
+            <span className="block text-[13px] leading-snug text-os-muted">{t("fdPromptBody")}</span>
+          </span>
+          <button type="button" onClick={() => setPrivacy(true)} className="inline-flex h-10 shrink-0 items-center rounded-full bg-os-btn px-4 text-sm font-semibold text-white">
+            {t("fdChoose")}
+          </button>
         </section>
-      ))}
+      )}
+
+      <div role="tablist" aria-label={t("osActivity")} className="grid grid-cols-4 gap-1 rounded-2xl bg-os-line-soft p-1">
+        {FILTERS.map(([id, key]) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={filter === id}
+            onClick={() => setFilter(id)}
+            className={cn("h-10 rounded-xl text-[13px] font-semibold transition", filter === id ? "bg-os-card text-os-ink shadow-sm" : "text-os-muted hover:text-os-ink")}
+          >
+            {t(key)}
+          </button>
+        ))}
+      </div>
+
+      <ErrorNote>{error}</ErrorNote>
+      {!feed && !error && <Spinner />}
+      {feed && items.length === 0 && <p className="px-4 py-10 text-center text-sm text-os-muted">{t(filter === "friends" ? "fdEmptyFriends" : "fdEmpty")}</p>}
+      {items.length > 0 && (
+        <ul className={cn(card, "overflow-hidden")}>
+          {items.map((it) => (
+            <FeedRow key={it.id} it={it} onPrivacy={setItemPriv} />
+          ))}
+        </ul>
+      )}
+      <p className="px-2 text-center text-xs leading-relaxed text-os-muted">{t("fdFooter")}</p>
+
+      {privacy && settings && (
+        <PrivacySheet
+          settings={settings}
+          onClose={closePrivacy}
+          onSaved={(s) => {
+            setFeed((f) => ({ ...f, settings: s }));
+            load();
+          }}
+        />
+      )}
+      {itemPriv && <ItemPrivacySheet it={itemPriv} settings={settings} onClose={closeItem} onChanged={load} />}
     </div>
   );
 }

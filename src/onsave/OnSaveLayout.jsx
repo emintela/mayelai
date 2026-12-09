@@ -1,7 +1,7 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { SignedIn, SignedOut } from "@clerk/clerk-react";
-import { BarChart3, ChevronRight, HandCoins, Home, MessageCircle, Plus, User, Users, X } from "lucide-react";
+import { Activity, ArrowLeftRight, BarChart3, ChevronRight, Gift, Globe, HandCoins, HandHeart, Home, MessageCircle, Plus, User, Users, X } from "lucide-react";
 import { useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { onAlertTap, refreshPush } from "@/lib/push";
@@ -12,17 +12,14 @@ import { Spinner, useOnSaveChrome } from "./ui";
 // Full-screen flows (paying, creating a group, loan or collection) hide the tab bar.
 const fullScreen = (path) => /^\/onsave\/(new|groups\/[^/]+\/pay|money\/new|money\/send|collections\/new|ask(\/[^/]+)?)\/?$/.test(path);
 
-// The + button: a sheet with the two places to act from, onSave and Money,
-// each with its quick actions.
-const PLUS = [
-  ["/onsave/save", Users, "tabOnSave", "plusSaveBody", "bg-os-deep text-white", [
-    ["/onsave/new", "osNewGroup"],
-    ["/onsave/collections/new", "osNewCollection"],
-  ]],
-  ["/onsave/money", HandCoins, "money", "plusMoneyBody", "bg-os-money-soft text-os-money", [
-    ["/onsave/money/send?mode=request", "osmRequest"],
-    ["/onsave/money/send?mode=send", "plusSendLend"],
-  ]],
+// The + button: money with people (pay or request, lend, ask for help, give),
+// a new likelemba, and sending money home. Collections are no longer offered
+// here; existing ones stay reachable from their links.
+const PLUS_PEOPLE = [
+  ["/onsave/money", ArrowLeftRight, "plusPayRequest", "plusPayRequestBody", "bg-os-btn text-white"],
+  ["/onsave/money/send?mode=send&kind=lend", HandCoins, "plusLend", "plusLendBody", "bg-[#1d4f8a] text-white"],
+  ["/onsave/money/send?mode=request&kind=help", HandHeart, "plusHelp", "plusHelpBody", "bg-[#8f1d38] text-white"],
+  ["/onsave/money/send?mode=send&kind=gift", Gift, "plusGive", "plusGiveBody", "bg-os-warn text-white"],
 ];
 
 function PlusSheet({ onClose }) {
@@ -53,44 +50,56 @@ function PlusSheet({ onClose }) {
             <X className="h-5 w-5" />
           </button>
         </div>
-        {PLUS.map(([to, Icon, title, body, tone, actions]) => (
-          <section key={to} className="rounded-3xl border border-os-line bg-os-card p-3.5">
-            <button type="button" onClick={() => go(to)} className="flex w-full items-center gap-3 text-left">
-              <span className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl", tone)}>
-                <Icon className="h-6 w-6" aria-hidden="true" />
+        <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-os-muted">{t("plusPeople")}</h3>
+        <div className="grid grid-cols-2 gap-2.5">
+          {PLUS_PEOPLE.map(([to, Icon, title, body, tone]) => (
+            <button
+              key={to}
+              type="button"
+              onClick={() => go(to)}
+              className="flex flex-col items-start gap-2 rounded-2xl border border-os-line bg-os-card p-3.5 text-left transition hover:border-os-brand/40 active:scale-[0.98]"
+            >
+              <span className={cn("flex h-10 w-10 items-center justify-center rounded-xl", tone)}>
+                <Icon className="h-5 w-5" aria-hidden="true" />
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[16px] font-bold">{t(title)}</span>
-                <span className="block text-[12.5px] leading-snug text-os-muted">{t(body)}</span>
-              </span>
-              <ChevronRight className="h-5 w-5 shrink-0 text-os-muted" aria-hidden="true" />
+              <span className="text-[15px] font-bold">{t(title)}</span>
+              <span className="text-[12.5px] leading-snug text-os-muted">{t(body)}</span>
             </button>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {actions.map(([href, label]) => (
-                <button
-                  key={href}
-                  type="button"
-                  onClick={() => go(href)}
-                  className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full border border-os-line bg-os-bg text-[13.5px] font-semibold hover:border-os-brand/40"
-                >
-                  <Plus className="h-4 w-4 text-os-brand" aria-hidden="true" /> {t(label)}
-                </button>
-              ))}
-            </div>
-          </section>
-        ))}
+          ))}
+        </div>
+        <h3 className="pt-1 text-xs font-semibold uppercase tracking-[0.08em] text-os-muted">{t("plusGroups")}</h3>
+        <button type="button" onClick={() => go("/onsave/new")} className="flex w-full items-center gap-3 rounded-2xl border border-os-line bg-os-card p-3.5 text-left hover:border-os-brand/40">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-os-deep text-white">
+            <Users className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-bold">{t("plusNewLikelemba")}</span>
+            <span className="block text-[12.5px] leading-snug text-os-muted">{t("plusNewLikelembaBody")}</span>
+          </span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-os-muted" aria-hidden="true" />
+        </button>
+        <button type="button" onClick={() => go("/onsave/remit")} className="flex w-full items-center gap-3 rounded-2xl bg-os-deep p-3.5 text-left text-white">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-os-mint">
+            <Globe className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-bold">{t("plusSendHome")}</span>
+            <span className="block text-[12.5px] leading-snug text-os-deep-muted">{t("plusSendHomeBody")}</span>
+          </span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-os-deep-muted" aria-hidden="true" />
+        </button>
       </div>
     </div>
   );
 }
 
-// Bottom menu: Home · Chat · onSave · + · Money · AI Fin · Me.
+// Bottom menu: Home · Chat · Activity · + · AI Fin · Me. Activity holds the
+// feed, the groups and Money (onSave and Money used to be two tabs).
 const TABS = [
   ["/onsave", Home, "tabHome", (p) => /^\/onsave\/?$/.test(p)],
   ["/onsave/ask", MessageCircle, "tabChat", (p) => p.startsWith("/onsave/ask")],
-  ["/onsave/save", Users, "tabOnSave", (p) => /^\/onsave\/(save|groups|collections|activity)/.test(p)],
+  ["/onsave/activity", Activity, "osActivity", (p) => /^\/onsave\/(activity|save|groups|collections|money)/.test(p)],
   null, // the + button
-  ["/onsave/money", HandCoins, "money", (p) => p.startsWith("/onsave/money")],
   ["/onsave/fin", BarChart3, "tabAiFin", (p) => /^\/onsave\/(fin|budget|alerts|debt|income|credit|scams|invest|learn|deals|subscriptions|remit)/.test(p)],
   ["/onsave/me", User, "tabMe", (p) => p.startsWith("/onsave/me")],
 ];

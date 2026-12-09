@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useClerk, useUser } from "@clerk/clerk-react";
 import { useTheme } from "next-themes";
-import { ChevronRight, Download, LogOut, MessageSquare } from "lucide-react";
+import { ChevronRight, Download, LogOut, MessageSquare, ShieldCheck } from "lucide-react";
 import { useApi } from "@/lib/api";
 import { setLang, useLang, useT } from "@/lib/i18n";
 import { isNativeApp } from "@/lib/native";
@@ -155,6 +155,11 @@ export default function Me() {
         <Link to="/settings" className={row}>
           <span className="flex-1">{t("osPlan")}</span>
           {plan && <span className="text-sm text-os-muted">{plan === "pro" ? t("osPlanPro") : t("osPlanFree")}</span>}
+          <ChevronRight className="h-4 w-4 text-os-muted" />
+        </Link>
+        <Link to="/onsave/activity?privacy=1" className={row}>
+          <ShieldCheck className="h-5 w-5 text-os-brand" />
+          <span className="flex-1">{t("fdPrivTitle")}</span>
           <ChevronRight className="h-4 w-4 text-os-muted" />
         </Link>
         <Link to="/onsave/ask" className={row}>
