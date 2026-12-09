@@ -7,6 +7,7 @@ package money
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -106,57 +107,100 @@ func (s *Store) Messages(ctx context.Context, user string, id uuid.UUID, before 
 	return page, nil
 }
 
-// PostMessage adds a message; it returns it and the accounts to tell (in the
-// group, not muted, not the author).
-func (s *Store) PostMessage(ctx context.Context, user string, id uuid.UUID, body string) (*ChatMessage, []string, string, error) {
+// PostMessage adds a message. It returns it, the accounts to tell (in the
+// group, not muted, not the author, not mentioned), the accounts it mentions
+// with @Name (told even when muted), and the group's name.
+func (s *Store) PostMessage(ctx context.Context, user string, id uuid.UUID, body string) (m *ChatMessage, tell, mentioned []string, group string, err error) {
 	body = strings.TrimSpace(body)
 	if body == "" || utf8.RuneCountInString(body) > 1000 {
-		return nil, nil, "", invalid("Write a message of up to 1,000 characters.")
+		return nil, nil, nil, "", invalid("Write a message of up to 1,000 characters.")
 	}
 	name, _, err := s.chatAccess(ctx, user, id)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, nil, "", err
 	}
 	var recent int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM money_group_messages WHERE group_id = $1 AND user_id = $2
 		AND created_at > now() - interval '1 minute'`, id, user).Scan(&recent); err != nil {
-		return nil, nil, "", err
+		return nil, nil, nil, "", err
 	}
 	if recent >= chatPerMinuteMax {
-		return nil, nil, "", invalid("You're sending messages too fast. Wait a moment.")
+		return nil, nil, nil, "", invalid("You're sending messages too fast. Wait a moment.")
 	}
-	m := ChatMessage{AuthorName: name, Mine: true, Body: body, CanDelete: true}
+	m = &ChatMessage{AuthorName: name, Mine: true, Body: body, CanDelete: true}
 	if err := s.pool.QueryRow(ctx, `INSERT INTO money_group_messages (group_id, user_id, author_name, body) VALUES ($1, $2, $3, $4)
 		RETURNING id, created_at`, id, user, name, body).Scan(&m.ID, &m.CreatedAt); err != nil {
-		return nil, nil, "", err
+		return nil, nil, nil, "", err
 	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO money_group_chat_reads (group_id, user_id) VALUES ($1, $2)
 		ON CONFLICT (group_id, user_id) DO UPDATE SET last_read_at = now()`, id, user); err != nil {
-		return nil, nil, "", err
+		return nil, nil, nil, "", err
 	}
+	// Everyone in the chat with their name (member name first, else the organizer's).
 	rows, err := s.pool.Query(ctx, `
-		SELECT u FROM (
-			SELECT user_id AS u FROM money_group_members WHERE group_id = $1 AND user_id IS NOT NULL
-			UNION SELECT owner_id FROM money_groups WHERE id = $1
+		SELECT x.u, x.name, COALESCE(r.muted, false) FROM (
+			SELECT DISTINCT ON (u) u, name FROM (
+				SELECT user_id AS u, name, 0 AS pri FROM money_group_members WHERE group_id = $1 AND user_id IS NOT NULL
+				UNION ALL SELECT owner_id, owner_name, 1 FROM money_groups WHERE id = $1
+			) y ORDER BY u, pri
 		) x
-		WHERE u <> $2 AND NOT EXISTS (SELECT 1 FROM money_group_chat_reads r WHERE r.group_id = $1 AND r.user_id = x.u AND r.muted)`, id, user)
+		LEFT JOIN money_group_chat_reads r ON r.group_id = $1 AND r.user_id = x.u
+		WHERE x.u <> $2`, id, user)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, nil, "", err
 	}
-	defer rows.Close()
-	tell := []string{}
+	type person struct {
+		user, name string
+		muted      bool
+	}
+	var people []person
 	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			return nil, nil, "", err
+		var p person
+		if err := rows.Scan(&p.user, &p.name, &p.muted); err != nil {
+			rows.Close()
+			return nil, nil, nil, "", err
 		}
-		tell = append(tell, u)
+		people = append(people, p)
 	}
-	var group string
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, "", err
+	}
+	// First names count as a mention only when nobody else in the chat shares them.
+	firsts := map[string]int{}
+	firsts[strings.ToLower(firstWord(name))]++
+	for _, p := range people {
+		firsts[strings.ToLower(firstWord(p.name))]++
+	}
+	tell, mentioned = []string{}, []string{}
+	for _, p := range people {
+		first := firstWord(p.name)
+		if mentions(body, p.name) || (first != p.name && firsts[strings.ToLower(first)] == 1 && mentions(body, first)) {
+			mentioned = append(mentioned, p.user)
+		} else if !p.muted {
+			tell = append(tell, p.user)
+		}
+	}
 	if err := s.pool.QueryRow(ctx, `SELECT name FROM money_groups WHERE id = $1`, id).Scan(&group); err != nil {
-		return nil, nil, "", err
+		return nil, nil, nil, "", err
 	}
-	return &m, tell, group, rows.Err()
+	return m, tell, mentioned, group, nil
+}
+
+func firstWord(name string) string {
+	if f := strings.Fields(name); len(f) > 0 {
+		return f[0]
+	}
+	return name
+}
+
+// mentions reports whether body contains @name as a whole name (any case).
+func mentions(body, name string) bool {
+	if strings.TrimSpace(name) == "" {
+		return false
+	}
+	re, err := regexp.Compile(`(?i)(^|[^\p{L}\p{N}_])@` + regexp.QuoteMeta(name) + `($|[^\p{L}\p{N}_])`)
+	return err == nil && re.MatchString(body)
 }
 
 // DeleteMessage: the author or the organizer can remove a message.

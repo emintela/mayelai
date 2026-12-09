@@ -102,9 +102,21 @@ func registerOnSave(api fiber.Router, d Deps) {
 		if err := decodeStrict(c, &body); err != nil {
 			return moneyError(c, err)
 		}
-		m, tell, group, err := d.Money.PostMessage(c.Context(), auth.UserID(c), id, body.Body)
+		m, tell, mentioned, group, err := d.Money.PostMessage(c.Context(), auth.UserID(c), id, body.Body)
 		if err != nil {
 			return moneyError(c, err)
+		}
+		// Mentions: told even when the chat is muted, one alert per message.
+		for _, u := range mentioned {
+			author, text, msgID := m.AuthorName, m.Body, m.ID.String()
+			d.Push.Notify(u, func(lang string) push.Message {
+				return push.Message{
+					Title: pick(lang, author+" mentioned you in "+group, author+" vous a mentionné dans "+group),
+					Body:  text,
+					URL:   "/onsave/groups/" + id.String() + "/chat",
+					Tag:   "mention-" + msgID,
+				}
+			})
 		}
 		for _, u := range tell {
 			author, text := m.AuthorName, m.Body

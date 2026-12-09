@@ -22,6 +22,30 @@ function dayLabel(at, lang, t) {
 
 const timeOf = (at, lang) => new Date(at).toLocaleTimeString(lang === "fr" ? "fr-FR" : "en-US", { hour: "2-digit", minute: "2-digit" });
 
+const escapeRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Shows @Name mentions of group members in bold.
+function Body({ text, names, mine }) {
+  if (!names.length || !text.includes("@")) return text;
+  const re = new RegExp(`(@(?:${[...names].sort((a, b) => b.length - a.length).map(escapeRe).join("|")}))(?![\\p{L}\\p{N}_])`, "giu");
+  const parts = text.split(re);
+  return parts.map((p, i) =>
+    i % 2 === 1 ? (
+      <b key={i} className={mine ? "font-bold text-white" : "font-bold text-os-brand"}>
+        {p}
+      </b>
+    ) : (
+      p
+    )
+  );
+}
+
+// The "@…" being typed at the end of the message, if any.
+function mentionQuery(text) {
+  const m = text.match(/(?:^|\s)@([^\s@]{0,30}(?: [^\s@]{0,30})?)$/u);
+  return m ? m[1] : null;
+}
+
 // Newest page replaces what we had for those times; older pages stay.
 function merge(older, latest) {
   const seen = new Set(latest.map((m) => m.id));
@@ -43,6 +67,7 @@ export default function GroupChat() {
   const [error, setError] = useState(null);
   const [gone, setGone] = useState(false);
   const [picked, setPicked] = useState(null);
+  const input = useRef(null);
   const bottom = useRef(null);
   const list = useRef(null);
   const nearBottom = useRef(true);
@@ -133,6 +158,17 @@ export default function GroupChat() {
     }
   };
 
+  // Everyone in the group, for @mentions (your own name left out).
+  const names = group
+    ? [...new Set([...(group.members || []).map((x) => x.name), group.owner_name].filter((n) => n && n !== group.you?.name))]
+    : [];
+  const q = mentionQuery(text);
+  const suggestions = q === null ? [] : names.filter((n) => n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 5);
+  const pickMention = (name) => {
+    setText((cur) => cur.replace(/@[^\s@]{0,30}(?: [^\s@]{0,30})?$/u, `@${name} `));
+    input.current?.focus();
+  };
+
   if (gone)
     return (
       <div className="space-y-4 pt-2">
@@ -181,7 +217,7 @@ export default function GroupChat() {
                       !m.can_delete && "cursor-default"
                     )}
                   >
-                    {m.body}
+                    <Body text={m.body} names={names.concat(group?.you?.name || [])} mine={m.mine} />
                     <span className={cn("ml-2 align-bottom text-[10.5px]", m.mine ? "text-white/70" : "text-os-muted")}>{timeOf(m.created_at, lang)}</span>
                   </button>
                   {picked === m.id && (
@@ -202,6 +238,24 @@ export default function GroupChat() {
           <ErrorNote>{error}</ErrorNote>
         </div>
       )}
+      {suggestions.length > 0 && (
+        <div role="listbox" aria-label={t("chatMentionPick")} className="sticky bottom-[76px] z-10 -mx-1 mb-1 overflow-hidden rounded-2xl border border-os-line bg-os-card shadow-lg">
+          {suggestions.map((n) => (
+            <button
+              key={n}
+              type="button"
+              role="option"
+              aria-selected="false"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pickMention(n)}
+              className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-[15px] hover:bg-os-line-soft"
+            >
+              <Avatar name={n} size={28} />
+              <span className="truncate font-semibold">{n}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <form
         onSubmit={send}
         className="sticky bottom-0 -mx-5 flex items-end gap-2 border-t border-os-line bg-os-bg/95 px-5 pt-3 backdrop-blur"
@@ -211,6 +265,7 @@ export default function GroupChat() {
           {t("chatPlaceholder")}
         </label>
         <textarea
+          ref={input}
           id="chat-input"
           rows={1}
           maxLength={1000}

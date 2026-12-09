@@ -927,3 +927,41 @@ func TestGroupChat(t *testing.T) {
 		t.Fatalf("rate limit: %d", last)
 	}
 }
+
+func TestChatMentions(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob", "carol")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	id, token := g["id"].(string), g["share_token"].(string)
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob Kalala","phone":""}`)
+	req(t, app, "POST", "/api/onsave/join/"+token, "carol", `{"name":"Carol","phone":""}`)
+	chat := "/api/onsave/groups/" + id + "/messages"
+
+	// Bob mutes the chat, then Carol mentions him by first name: he's still told.
+	req(t, app, "PUT", "/api/onsave/groups/"+id+"/chat-mute", "bob", `{"muted":true}`)
+	req(t, app, "POST", chat, "carol", `{"body":"@Bob tu as payé le tour 1?"}`)
+	if m := pushes.waitFor(t, "Carol mentioned you in Likelemba ya ba Ndeko"); m.Body != "@Bob tu as payé le tour 1?" || m.URL != "/onsave/groups/"+id+"/chat" {
+		t.Fatalf("mention alert: %+v", m)
+	}
+	// Alice (organizer, "Eddy") gets the ordinary chat alert, not a mention.
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "mentioned you"); n != 1 {
+		t.Fatalf("mention alerts: %d", n)
+	}
+	var plain int
+	for _, x := range pushes.all() {
+		if x.Body == "Carol: @Bob tu as payé le tour 1?" {
+			plain++
+		}
+	}
+	if plain != 1 { // only Alice: Bob was mentioned, Carol wrote it
+		t.Fatalf("plain alerts: %d", plain)
+	}
+	// Mentioning the organizer by name; mentioning yourself does nothing.
+	req(t, app, "POST", chat, "bob", `{"body":"Merci @Eddy et @Bob Kalala"}`)
+	pushes.waitFor(t, "Bob Kalala mentioned you in")
+	time.Sleep(150 * time.Millisecond)
+	if n := countTitles(pushes, "mentioned you"); n != 2 {
+		t.Fatalf("after second mention: %d", n)
+	}
+}
