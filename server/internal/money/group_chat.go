@@ -22,13 +22,14 @@ const (
 )
 
 type ChatMessage struct {
-	ID         uuid.UUID  `json:"id"`
-	AuthorName string     `json:"author_name"`
-	Mine       bool       `json:"mine"`
-	Body       string     `json:"body"`
-	CreatedAt  time.Time  `json:"created_at"`
-	CanDelete  bool       `json:"can_delete"`
-	Photo      *ChatPhoto `json:"photo,omitempty"`
+	ID         uuid.UUID      `json:"id"`
+	AuthorName string         `json:"author_name"`
+	Mine       bool           `json:"mine"`
+	Body       string         `json:"body"`
+	CreatedAt  time.Time      `json:"created_at"`
+	CanDelete  bool           `json:"can_delete"`
+	Photo      *ChatPhoto     `json:"photo,omitempty"`
+	Reactions  []ChatReaction `json:"reactions"`
 }
 
 type ChatPage struct {
@@ -101,6 +102,20 @@ func (s *Store) Messages(ctx context.Context, user string, id uuid.UUID, before 
 	if len(page.Messages) > chatPage {
 		page.Messages, page.More = page.Messages[:chatPage], true
 	}
+	ids := make([]uuid.UUID, len(page.Messages))
+	for i, m := range page.Messages {
+		ids[i] = m.ID
+	}
+	reacts, err := s.reactions(ctx, user, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range page.Messages {
+		page.Messages[i].Reactions = reacts[page.Messages[i].ID]
+		if page.Messages[i].Reactions == nil {
+			page.Messages[i].Reactions = []ChatReaction{}
+		}
+	}
 	for i, j := 0, len(page.Messages)-1; i < j; i, j = i+1, j-1 {
 		page.Messages[i], page.Messages[j] = page.Messages[j], page.Messages[i]
 	}
@@ -141,7 +156,7 @@ func (s *Store) PostMessage(ctx context.Context, user string, id uuid.UUID, body
 	if recent >= chatPerMinuteMax {
 		return nil, nil, nil, "", invalid("You're sending messages too fast. Wait a moment.")
 	}
-	m = &ChatMessage{AuthorName: name, Mine: true, Body: body, CanDelete: true}
+	m = &ChatMessage{AuthorName: name, Mine: true, Body: body, CanDelete: true, Reactions: []ChatReaction{}}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, nil, nil, "", err
@@ -283,4 +298,9 @@ func (s *Store) unreadMessages(ctx context.Context, user string, ids []uuid.UUID
 		out[id] = n
 	}
 	return out, rows.Err()
+}
+
+// ChatName is the name the person posts under in a group's chat.
+func (s *Store) ChatName(ctx context.Context, user string, id uuid.UUID) (string, bool, error) {
+	return s.chatAccess(ctx, user, id)
 }

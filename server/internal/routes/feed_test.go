@@ -965,3 +965,55 @@ func TestChatMentions(t *testing.T) {
 		t.Fatalf("after second mention: %d", n)
 	}
 }
+
+func TestChatReactions(t *testing.T) {
+	app, _, _, pushes := moneyAppWithPush(t, 0, 0)
+	subscribeAll(t, app, "alice", "bob", "carol")
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	id, token := g["id"].(string), g["share_token"].(string)
+	req(t, app, "POST", "/api/onsave/join/"+token, "bob", `{"name":"Bob","phone":""}`)
+	req(t, app, "POST", "/api/onsave/join/"+token, "carol", `{"name":"Carol","phone":""}`)
+	chat := "/api/onsave/groups/" + id + "/messages"
+	_, m := req(t, app, "POST", chat, "bob", `{"body":"J'ai payé le tour 1"}`)
+	react := "/api/onsave/groups/" + id + "/messages/" + m["id"].(string) + "/reactions"
+
+	// Carol reacts: Bob is told.
+	st, r := req(t, app, "PUT", react, "carol", `{"emoji":"❤️","on":true}`)
+	if st != 200 || len(r["reactions"].([]any)) != 1 {
+		t.Fatalf("react: %d %+v", st, r)
+	}
+	a := pushes.waitFor(t, "Carol reacted ❤️ to your message in Likelemba ya ba Ndeko")
+	if a.Body != "J'ai payé le tour 1" || a.URL != "/onsave/groups/"+id+"/chat" {
+		t.Fatalf("reaction alert: %+v", a)
+	}
+	// Alice adds the same; reactions come back counted, with "mine".
+	req(t, app, "PUT", react, "alice", `{"emoji":"❤️","on":true}`)
+	req(t, app, "PUT", react, "alice", `{"emoji":"👍","on":true}`)
+	_, page := req(t, app, "GET", chat, "alice", "")
+	got := page["messages"].([]any)[0].(map[string]any)["reactions"].([]any)
+	if len(got) != 2 || got[0].(map[string]any)["emoji"] != "👍" || got[1].(map[string]any)["count"].(float64) != 2 || got[1].(map[string]any)["mine"] != true {
+		t.Fatalf("reactions: %+v", got)
+	}
+	// Reacting again, removing, or reacting to your own message: no alert.
+	before := countTitles(pushes, "reacted")
+	req(t, app, "PUT", react, "carol", `{"emoji":"❤️","on":true}`)
+	req(t, app, "PUT", react, "carol", `{"emoji":"❤️","on":false}`)
+	req(t, app, "PUT", react, "bob", `{"emoji":"🎉","on":true}`)
+	time.Sleep(200 * time.Millisecond)
+	if n := countTitles(pushes, "reacted") - before; n != 0 {
+		t.Fatalf("extra alerts: %d", n)
+	}
+	// Muted authors aren't told; bad emoji and outsiders are refused.
+	req(t, app, "PUT", "/api/onsave/groups/"+id+"/chat-mute", "bob", `{"muted":true}`)
+	req(t, app, "PUT", react, "carol", `{"emoji":"🙏","on":true}`)
+	time.Sleep(200 * time.Millisecond)
+	if n := countTitles(pushes, "reacted") - before; n != 0 {
+		t.Fatalf("muted author alerted: %d", n)
+	}
+	if st, _ := req(t, app, "PUT", react, "carol", `{"emoji":"💩","on":true}`); st != 400 {
+		t.Fatalf("bad emoji: %d", st)
+	}
+	if st, _ := req(t, app, "PUT", react, "dave", `{"emoji":"👍","on":true}`); st != 404 {
+		t.Fatalf("outsider: %d", st)
+	}
+}

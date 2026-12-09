@@ -178,6 +178,56 @@ func registerOnSave(api fiber.Router, d Deps) {
 		c.Set(fiber.HeaderCacheControl, "private, max-age=604800")
 		return c.Send(data)
 	})
+	// PUT /api/onsave/groups/:id/messages/:mid/reactions   {emoji, on}
+	o.Put("/groups/:id/messages/:mid/reactions", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		mid, err := loanID(c, "mid")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		var body struct {
+			Emoji string `json:"emoji"`
+			On    bool   `json:"on"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return moneyError(c, err)
+		}
+		user := auth.UserID(c)
+		list, n, err := d.Money.React(c.Context(), user, id, mid, body.Emoji, body.On)
+		if err != nil {
+			return moneyError(c, err)
+		}
+		// Tell the message's author (unless they muted this chat). Reactions on
+		// the same message replace each other on their phone.
+		if n != nil && !n.Muted {
+			name, _, _ := d.Money.ChatName(c.Context(), user, id)
+			d.Push.Notify(n.AuthorID, func(lang string) push.Message {
+				who := name
+				if who == "" {
+					who = pick(lang, "Someone", "Quelqu'un")
+				}
+				text := n.Body
+				if n.HasPhoto && text == "" {
+					text = "📷 Photo"
+				} else if n.HasPhoto {
+					text = "📷 " + text
+				}
+				if r := []rune(text); len(r) > 120 {
+					text = string(r[:120]) + "…"
+				}
+				return push.Message{
+					Title: pick(lang, who+" reacted "+n.Emoji+" to your message in "+n.GroupName, who+" a réagi "+n.Emoji+" à votre message dans "+n.GroupName),
+					Body:  text,
+					URL:   "/onsave/groups/" + id.String() + "/chat",
+					Tag:   "react-" + mid.String(),
+				}
+			})
+		}
+		return c.JSON(fiber.Map{"reactions": list})
+	})
 	o.Delete("/groups/:id/messages/:mid", func(c fiber.Ctx) error {
 		id, err := loanID(c, "id")
 		if err != nil {

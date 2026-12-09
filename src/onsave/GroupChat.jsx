@@ -10,6 +10,7 @@ import { Avatar, ErrorNote, Spinner, TopBar, iconBtn } from "./ui";
 // New messages arrive by polling while the page is open.
 
 const POLL_MS = 8000;
+const EMOJI = ["👍", "❤️", "😂", "🙏", "🎉", "😮"];
 
 function dayLabel(at, lang, t) {
   const d = new Date(at);
@@ -237,6 +238,16 @@ export default function GroupChat() {
     }
   };
 
+  const react = async (m, emoji, on) => {
+    setPicked(null);
+    try {
+      const r = await api.reactToMessage(id, m.id, emoji, on);
+      setMsgs((cur) => cur.map((x) => (x.id === m.id ? { ...x, reactions: r.reactions } : x)));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
   const toggleMute = async () => {
     try {
       const r = await api.setChatMute(id, !muted);
@@ -297,17 +308,17 @@ export default function GroupChat() {
                 <div className={cn("flex max-w-[78%] flex-col", m.mine ? "items-end" : "items-start")}>
                   {!m.mine && !sameAuthor && <span className="mb-0.5 px-1 text-[12px] font-semibold text-os-muted">{m.author_name}</span>}
                   <div
-                    role={m.can_delete ? "button" : undefined}
-                    tabIndex={m.can_delete ? 0 : undefined}
-                    aria-label={m.can_delete ? t("chatDelete") : undefined}
-                    aria-expanded={m.can_delete ? picked === m.id : undefined}
-                    onClick={() => m.can_delete && setPicked(picked === m.id ? null : m.id)}
-                    onKeyDown={(e) => m.can_delete && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setPicked(picked === m.id ? null : m.id))}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={t("chatReact")}
+                    aria-expanded={picked === m.id}
+                    onClick={() => setPicked(picked === m.id ? null : m.id)}
+                    onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setPicked(picked === m.id ? null : m.id))}
                     className={cn(
                       "whitespace-pre-wrap break-words rounded-[20px] px-3.5 py-2 text-left text-[15px] leading-snug",
                       m.mine ? "rounded-br-md bg-os-btn text-white" : "rounded-bl-md border border-os-line bg-os-card text-os-ink",
                       m.photo && "p-1.5",
-                      !m.can_delete && "cursor-default"
+                      "cursor-pointer"
                     )}
                   >
                     {m.photo && <ChatImage api={api} groupId={id} m={m} onOpen={setViewer} />}
@@ -318,10 +329,49 @@ export default function GroupChat() {
                     )}
                     <span className={cn("ml-2 align-bottom text-[10.5px]", m.mine ? "text-white/70" : "text-os-muted")}>{timeOf(m.created_at, lang)}</span>
                   </div>
+                  {m.reactions?.length > 0 && (
+                    <div className="-mt-1 flex flex-wrap gap-1 px-1">
+                      {m.reactions.map((r) => (
+                        <button
+                          key={r.emoji}
+                          type="button"
+                          onClick={() => react(m, r.emoji, !r.mine)}
+                          aria-pressed={r.mine}
+                          className={cn(
+                            "inline-flex h-7 items-center gap-1 rounded-full border px-2 text-[13px] font-semibold",
+                            r.mine ? "border-os-brand bg-os-brand-soft text-os-brand-ink" : "border-os-line bg-os-card text-os-muted"
+                          )}
+                        >
+                          <span aria-hidden="true">{r.emoji}</span>
+                          {r.count}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {picked === m.id && (
-                    <button type="button" onClick={() => remove(m)} className="mt-1 inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12px] font-semibold text-os-danger hover:bg-os-line-soft">
-                      <Trash2 className="h-3.5 w-3.5" /> {t("chatDelete")}
-                    </button>
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <div role="group" aria-label={t("chatReact")} className="flex gap-0.5 rounded-full border border-os-line bg-os-card p-1 shadow-sm">
+                        {EMOJI.map((e) => {
+                          const mine = m.reactions?.some((r) => r.emoji === e && r.mine);
+                          return (
+                            <button
+                              key={e}
+                              type="button"
+                              onClick={() => react(m, e, !mine)}
+                              aria-pressed={!!mine}
+                              className={cn("flex h-9 w-9 items-center justify-center rounded-full text-[20px] transition active:scale-90", mine ? "bg-os-brand-soft" : "hover:bg-os-line-soft")}
+                            >
+                              {e}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {m.can_delete && (
+                        <button type="button" onClick={() => remove(m)} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12px] font-semibold text-os-danger hover:bg-os-line-soft">
+                          <Trash2 className="h-3.5 w-3.5" /> {t("chatDelete")}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

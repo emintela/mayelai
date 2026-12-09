@@ -107,6 +107,8 @@ export function useApi() {
         return request("post", `/api/onsave/groups/${encodeURIComponent(id)}/messages`, { data: form });
       },
       groupPhoto: (id, mid) => request("get", `/api/onsave/groups/${encodeURIComponent(id)}/messages/${mid}/photo`, { responseType: "blob" }),
+      reactToMessage: (id, mid, emoji, on) =>
+        request("put", `/api/onsave/groups/${encodeURIComponent(id)}/messages/${mid}/reactions`, { data: { emoji, on } }),
       setChatMute: (id, muted) => request("put", `/api/onsave/groups/${encodeURIComponent(id)}/chat-mute`, { data: { muted } }),
       // Money requests (request / give) and how people pay you
       listRequests: () => request("get", "/api/money/requests"),
