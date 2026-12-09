@@ -93,14 +93,15 @@ function PlusSheet({ onClose }) {
   );
 }
 
-// Bottom menu: Home · Chat · Activity · + · AI Fin · Me. Activity holds the
-// feed, the groups and Money (onSave and Money used to be two tabs).
+// Bottom menu: Home · Chat · AI Fin · + · Activity · onSave · Me. Activity
+// holds the feed and Money; onSave holds the savings groups.
 const TABS = [
   ["/onsave", Home, "tabHome", (p) => /^\/onsave\/?$/.test(p)],
   ["/onsave/ask", MessageCircle, "tabChat", (p) => p.startsWith("/onsave/ask")],
-  ["/onsave/activity", Activity, "osActivity", (p) => /^\/onsave\/(activity|save|groups|collections|money)/.test(p)],
-  null, // the + button
   ["/onsave/fin", BarChart3, "tabAiFin", (p) => /^\/onsave\/(fin|budget|alerts|debt|income|credit|scams|invest|learn|deals|subscriptions|remit)/.test(p)],
+  null, // the + button
+  ["/onsave/activity", Activity, "osActivity", (p) => /^\/onsave\/(activity|money|collections)/.test(p)],
+  ["/onsave/save", Users, "tabOnSave", (p) => /^\/onsave\/(save|groups)/.test(p)],
   ["/onsave/me", User, "tabMe", (p) => p.startsWith("/onsave/me")],
 ];
 

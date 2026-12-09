@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -418,8 +419,28 @@ func ownerActionMessage(r *money.Request, action, lang string) push.Message {
 	case "received":
 		msg.Title = pick(lang, who+" confirmed receiving "+a, who+" a confirmé avoir reçu "+a)
 		msg.Body = pick(lang, "All settled. Thank you!", "Tout est réglé. Merci !")
+		switch {
+		case r.Kind == "help":
+			msg.Title = pick(lang, who+" received your help: "+a, who+" a bien reçu votre aide : "+a)
+			msg.Body = pick(lang, "Thank you for helping!", "Merci pour votre aide !")
+		case r.Kind == "borrow" && (r.HelpPostID != nil || r.CounterAsLoan):
+			// Help given as a loan.
+			msg.Title = pick(lang, who+" received your loan of "+a, who+" a bien reçu votre prêt de "+a)
+			msg.Body = pick(lang, "Thank you for helping! They'll pay you back.", "Merci pour votre aide ! La personne vous remboursera.")
+			if r.DueOn != nil {
+				msg.Body = pick(lang, "They'll pay you back by "+dueText(r.DueOn.Time, lang)+".", "Remboursement prévu d'ici le "+dueText(r.DueOn.Time, lang)+".")
+			}
+		}
 	case "cancel":
 		msg.Title = pick(lang, who+" cancelled the request for "+a, who+" a annulé la demande de "+a)
 	}
 	return msg
+}
+
+// dueText: "Jan 15, 2027" / "15/01/2027".
+func dueText(t time.Time, lang string) string {
+	if lang == "fr" {
+		return t.Format("02/01/2006")
+	}
+	return t.Format("Jan 2, 2006")
 }

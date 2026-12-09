@@ -395,6 +395,13 @@ func TestHelpPosts(t *testing.T) {
 	if m := pushes.waitFor(t, "Bob helped with $150 on your help request"); m.Body != "Sent by Zelle. Confirm when you receive it." {
 		t.Fatalf("helped alert: %+v", m)
 	}
+	// Alice confirms she received it: Bob is thanked.
+	if st, _ := req(t, app, "POST", "/api/money/requests/"+reqID+"/received", "alice", ""); st != 200 {
+		t.Fatalf("received: %d", st)
+	}
+	if m := pushes.waitFor(t, "Alice received your help: $150"); m.Body != "Thank you for helping!" || m.URL != "/r/"+tok {
+		t.Fatalf("received alert: %+v", m)
+	}
 	it = findItem(feedItems(t, app, "bob", "friends"), "help_post")
 	if it["raised_cents"].(float64) != 15000 || it["helpers"].(float64) != 1 || it["link"] != "/r/"+tok {
 		t.Fatalf("after help: %+v", it)
@@ -476,5 +483,44 @@ func TestFriendActivityAlerts(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if n := countTitles(pushes, "gave money"); n != 1 {
 		t.Fatalf("private gift alerted: %d", n)
+	}
+}
+
+func TestFriendGroups(t *testing.T) {
+	app, _, _ := moneyApp(t, 0, 0)
+	// Alice and Bob are connected through a running group.
+	_, g := req(t, app, "POST", "/api/money/groups", "alice", newGroup)
+	req(t, app, "POST", "/api/onsave/join/"+g["share_token"].(string), "bob", `{"name":"Bob","phone":""}`)
+
+	// Alice starts a second group: Bob sees it to join; Dave (not connected) doesn't.
+	_, g2 := req(t, app, "POST", "/api/money/groups", "alice", `{"owner_name":"Alice","name":"Mariage","rules":"","currency":"USD","amount":"50","frequency":"weekly","include_me":true}`)
+	list := func(user string) []any {
+		st, out := req(t, app, "GET", "/api/onsave/friend-groups", user, "")
+		if st != 200 {
+			t.Fatalf("friend groups %s: %d", user, st)
+		}
+		return out["groups"].([]any)
+	}
+	l := list("bob")
+	if len(l) != 1 || l[0].(map[string]any)["name"] != "Mariage" || l[0].(map[string]any)["share_token"] != g2["share_token"] {
+		t.Fatalf("bob: %+v", l)
+	}
+	if len(list("dave")) != 0 || len(list("alice")) != 0 {
+		t.Fatal("dave or alice sees friend groups")
+	}
+	// Once Bob joins, it's his group, not a friend's.
+	req(t, app, "POST", "/api/onsave/join/"+g2["share_token"].(string), "bob", `{"name":"Bob","phone":""}`)
+	if len(list("bob")) != 0 {
+		t.Fatal("joined group still listed")
+	}
+	// Organizers who chose "Only me" aren't listed.
+	_, g3 := req(t, app, "POST", "/api/money/groups", "alice", `{"owner_name":"Alice","name":"Voyage","rules":"","currency":"USD","amount":"20","frequency":"monthly","include_me":true}`)
+	_ = g3
+	if len(list("bob")) != 1 {
+		t.Fatal("third group not listed")
+	}
+	req(t, app, "PUT", "/api/onsave/feed/settings", "alice", `{"visibility":"private","show_amounts":false}`)
+	if len(list("bob")) != 0 {
+		t.Fatal("private organizer listed")
 	}
 }

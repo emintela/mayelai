@@ -225,6 +225,10 @@ func TestRequestInterest(t *testing.T) {
 		`{"kind":"help","owner_name":"Alice","recipients":[{"name":"Carol"}],"amount":"300","currency":"USD"}`)
 	h := out["requests"].([]any)[0].(map[string]any)
 	hpub := "/api/public/requests/" + h["share_token"].(string)
+	// Carol opens it signed in (and has alerts on), so she hears back.
+	csub := fmt.Sprintf(`{"lang":"en","subscription":{"endpoint":%q,"keys":{"p256dh":"BNcR","auth":"tBHI"}}}`, "https://push.example/carol")
+	req(t, app, "POST", "/api/push/subscribe", "carol", csub)
+	req(t, app, "POST", "/api/money/requests/claim", "carol", `{"token":"`+h["share_token"].(string)+`"}`)
 	if st, _ := req(t, app, "POST", hpub+"/counter", "", `{"interest":"fixed","interest_value":"30"}`); st != 400 {
 		t.Fatalf("interest on help without as_loan: %d", st)
 	}
@@ -240,6 +244,9 @@ func TestRequestInterest(t *testing.T) {
 	}
 	req(t, app, "POST", hpub+"/sent", "", `{}`)
 	req(t, app, "POST", "/api/money/requests/"+h["id"].(string)+"/received", "alice", "")
+	if m := pushes.waitFor(t, "Alice received your loan of $300"); m.Body != "Thank you for helping! They'll pay you back." {
+		t.Fatalf("loan received alert: %+v", m)
+	}
 	if got := loans()[0].(map[string]any); got["counterparty_name"] != "Carol" || got["outstanding_cents"].(float64) != 33000 {
 		t.Fatalf("loan from help: %+v", got)
 	}

@@ -92,6 +92,7 @@ export function useApi() {
       createHelpPost: (body) => request("post", "/api/onsave/help", { data: body }),
       respondHelpPost: (id, name) => request("post", `/api/onsave/help/${id}/respond`, { data: { name } }),
       closeHelpPost: (id) => request("post", `/api/onsave/help/${id}/close`),
+      friendGroups: () => request("get", "/api/onsave/friend-groups"),
       // Money requests (request / give) and how people pay you
       listRequests: () => request("get", "/api/money/requests"),
       createRequests: (body) => request("post", "/api/money/requests", { data: body }),

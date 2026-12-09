@@ -288,3 +288,65 @@ func (s *Store) FriendActivityAlerts(ctx context.Context, itemID string, involve
 func (s *Store) RequestForLoan(ctx context.Context, loanID uuid.UUID) (*Request, error) {
 	return scanRequest(s.pool.QueryRow(ctx, `SELECT `+reqCols+` FROM money_requests WHERE loan_id = $1 LIMIT 1`, loanID))
 }
+
+// FriendGroup is a likelemba a friend organizes that's still getting ready,
+// so the person can ask to join through its invite link.
+type FriendGroup struct {
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	OwnerName   string    `json:"owner_name"`
+	AmountCents int64     `json:"amount_cents"`
+	Currency    string    `json:"currency"`
+	Frequency   string    `json:"frequency"`
+	MemberCount int       `json:"member_count"`
+	ShareToken  string    `json:"share_token"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// FriendGroups lists groups getting ready that the person's friends organize
+// and the person isn't in. Organizers who chose "Only me" are left out.
+func (s *Store) FriendGroups(ctx context.Context, user string) ([]FriendGroup, error) {
+	rows, err := s.pool.Query(ctx, `
+		WITH `+feedConnections+`
+		SELECT g.id, g.name, g.owner_name, g.amount_cents, g.currency, g.frequency,
+			(SELECT count(*) FROM money_group_members m WHERE m.group_id = g.id), g.share_token, g.created_at, g.owner_id
+		FROM money_groups g
+		WHERE g.status = 'forming' AND g.owner_id <> $1 AND g.owner_id IN (SELECT uid FROM conn)
+			AND NOT `+myGroupWhere+`
+		ORDER BY g.created_at DESC LIMIT 30`, user)
+	if err != nil {
+		return nil, err
+	}
+	type row struct {
+		g     FriendGroup
+		owner string
+	}
+	list := []row{}
+	owners := map[string]bool{}
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.g.ID, &r.g.Name, &r.g.OwnerName, &r.g.AmountCents, &r.g.Currency, &r.g.Frequency,
+			&r.g.MemberCount, &r.g.ShareToken, &r.g.CreatedAt, &r.owner); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		owners[r.owner] = true
+		list = append(list, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	settings, err := s.feedSettingsFor(ctx, owners)
+	if err != nil {
+		return nil, err
+	}
+	out := []FriendGroup{}
+	for _, r := range list {
+		if settings[r.owner].Visibility == "private" {
+			continue
+		}
+		out = append(out, r.g)
+	}
+	return out, nil
+}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeftRight, Bell, Check, CheckCircle2, HeartHandshake, Plus, RefreshCw, Send, UserPlus } from "lucide-react";
+import { Bell, Check, CheckCircle2, Plus, RefreshCw, Users } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { formatDate } from "@/lib/money";
@@ -121,30 +121,103 @@ function Due({ items }) {
   );
 }
 
-// Shortcuts to the other onSave tools.
-function QuickActions() {
+// What onSave is, with the one action that matters here.
+function Banner() {
   const t = useT();
-  const actions = [
-    ["/onsave/new", UserPlus, t("saveCreateGroup")],
-    ["/onsave/money/send?mode=request", Send, t("saveRequest")],
-    ["/onsave/money/send?mode=send", ArrowLeftRight, t("saveSend")],
-    ["/onsave/money/send?mode=request&kind=help", HeartHandshake, t("plusHelp")],
-  ];
   return (
-    <section>
-      <h2 className="mb-2.5 text-[15px] font-bold">{t("saveQuick")}</h2>
-      <div className="grid grid-cols-4 gap-2.5">
-        {actions.map(([to, Icon, title]) => (
-          <Link
-            key={to}
-            to={to}
-            className={cn(card, "flex aspect-square flex-col items-center justify-center gap-1.5 rounded-2xl px-1 text-center transition hover:border-os-brand/40 active:scale-[0.97]")}
+    <section className="relative overflow-hidden rounded-[28px] bg-os-brand-soft p-5">
+      <svg width="150" height="150" viewBox="0 0 200 200" aria-hidden="true" className="absolute -right-10 -top-10 opacity-60">
+        <circle cx="100" cy="100" r="64" fill="none" stroke="#8c76f0" strokeWidth="2" strokeDasharray="4 10" />
+        {[[100, 36], [155, 68], [155, 132], [100, 164], [45, 132]].map(([x, y]) => (
+          <circle key={`${x}-${y}`} cx={x} cy={y} r="10" fill="#8c76f0" />
+        ))}
+        <circle cx="45" cy="68" r="10" fill="#3fc48e" />
+      </svg>
+      <h2 className="os-display relative max-w-[80%] text-[22px] font-extrabold leading-tight text-os-brand-ink">{t("svTitle")}</h2>
+      <p className="relative mt-2 text-[14px] leading-relaxed text-os-ink/80">{t("svBody")}</p>
+      <Link to="/onsave/new" className="relative mt-4 inline-flex h-12 items-center gap-2 rounded-full bg-os-btn px-5 text-[15px] font-bold text-white">
+        <Plus className="h-5 w-5" /> {t("svCreate")}
+      </Link>
+    </section>
+  );
+}
+
+function FriendGroupRow({ g }) {
+  const t = useT();
+  const lang = useLang();
+  return (
+    <LinkCard to={`/g/${g.share_token}`} className="flex items-center gap-3 rounded-2xl px-3.5 py-3">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-os-warn-soft text-os-warn">
+        <Users className="h-5 w-5" aria-hidden="true" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold">{g.name}</span>
+        <span className="block truncate text-xs text-os-muted">
+          {t("svBy", { name: g.owner_name })} · {money(g.amount_cents, g.currency, lang)} {t(`osFreq_${g.frequency}`)} · {t("svMembers", { n: g.member_count })}
+        </span>
+      </span>
+      <span className="shrink-0 text-[13px] font-semibold text-os-brand">{t("svJoin")}</span>
+    </LinkCard>
+  );
+}
+
+function GroupLists({ groups }) {
+  const t = useT();
+  const api = useApi();
+  const [tab, setTab] = useState("mine");
+  const [friends, setFriends] = useState(null);
+  useEffect(() => {
+    api
+      .friendGroups()
+      .then((d) => setFriends(d.groups))
+      .catch(() => setFriends([]));
+  }, [api]);
+  return (
+    <section className="space-y-3">
+      <div role="tablist" className="grid grid-cols-2 gap-1 rounded-2xl bg-os-line-soft p-1">
+        {[
+          ["mine", t("svMine"), groups.length],
+          ["friends", t("svFriends"), friends?.length || 0],
+        ].map(([id, label, n]) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+            className={cn("h-10 rounded-xl text-[13px] font-semibold transition", tab === id ? "bg-os-card text-os-ink shadow-sm" : "text-os-muted hover:text-os-ink")}
           >
-            <Icon className="h-6 w-6 text-os-brand" strokeWidth={1.9} aria-hidden="true" />
-            <span className="text-[11px] font-semibold leading-tight">{title}</span>
-          </Link>
+            {label}
+            {n > 0 && <span className="ml-1 text-os-muted">{n}</span>}
+          </button>
         ))}
       </div>
+      {tab === "mine" ? (
+        groups.length ? (
+          <div className="space-y-2.5">
+            {groups.slice(0, 6).map((g) => (
+              <GroupRow key={g.id} g={g} />
+            ))}
+            {groups.length > 6 && (
+              <Link to="/onsave/groups" className="block py-1 text-center text-[13px] font-semibold text-os-brand hover:underline">
+                {t("osSeeAll")}
+              </Link>
+            )}
+          </div>
+        ) : (
+          <p className="py-6 text-center text-sm text-os-muted">{t("svMineEmpty")}</p>
+        )
+      ) : !friends ? (
+        <Spinner />
+      ) : friends.length ? (
+        <div className="space-y-2.5">
+          <p className="px-1 text-[12.5px] text-os-muted">{t("svFriendsNote")}</p>
+          {friends.map((g) => (
+            <FriendGroupRow key={g.id} g={g} />
+          ))}
+        </div>
+      ) : (
+        <p className="px-4 py-6 text-center text-sm text-os-muted">{t("svFriendsEmpty")}</p>
+      )}
     </section>
   );
 }
@@ -183,7 +256,7 @@ export default function Home() {
             <p className="truncate text-[12px] text-os-muted">{t("saveSubtitle")}</p>
           </div>
         </div>
-        <Link to="/onsave/activity" aria-label={t("osNotifications")} className={cn(iconBtn, "relative")}>
+        <Link to="/onsave/activity" aria-label={t("osActivity")} className={cn(iconBtn, "relative")}>
           <Bell className="h-5 w-5" />
           {unread && <span className="absolute right-[11px] top-[10px] h-2.5 w-2.5 rounded-full border-2 border-os-card bg-[#d9467f]" />}
         </Link>
@@ -193,8 +266,8 @@ export default function Home() {
       {!groups && !error && <Spinner />}
       {groups && (
         <>
-          <Hero groups={groups} />
-          <QuickActions />
+          <Banner />
+          {groups.some((g) => g.status === "active" || g.status === "forming") && <Hero groups={groups} />}
 
           {due.length > 0 ? (
             <Due items={due} />
@@ -222,19 +295,7 @@ export default function Home() {
             </LinkCard>
           ))}
 
-          {groups.length > 0 && (
-            <section className="space-y-2.5">
-              <div className="flex items-baseline justify-between">
-                <h2 className="text-[15px] font-bold">{t("osYourGroups")}</h2>
-                <Link to="/onsave/groups" className="text-[13px] font-semibold text-os-brand hover:underline">
-                  {t("osSeeAll")}
-                </Link>
-              </div>
-              {groups.slice(0, 4).map((g) => (
-                <GroupRow key={g.id} g={g} />
-              ))}
-            </section>
-          )}
+          <GroupLists groups={groups} />
         </>
       )}
     </div>

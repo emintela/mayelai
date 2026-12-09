@@ -281,6 +281,14 @@ func registerOnSave(api fiber.Router, d Deps) {
 		}
 		return c.JSON(fiber.Map{"ok": true})
 	})
+	// Groups friends organize that are still getting ready (to ask to join).
+	o.Get("/friend-groups", func(c fiber.Ctx) error {
+		list, err := d.Money.FriendGroups(c.Context(), auth.UserID(c))
+		if err != nil {
+			return internal(c, err)
+		}
+		return c.JSON(fiber.Map{"groups": list})
+	})
 	o.Get("/activity", func(c fiber.Ctx) error {
 		events, err := d.Money.Activity(c.Context(), auth.UserID(c), 60)
 		if err != nil {
