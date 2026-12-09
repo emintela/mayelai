@@ -4,6 +4,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"mayelai/server/internal/auth"
+	"mayelai/server/internal/push"
 )
 
 // onSave: the likelemba app for signed-in people (organizers and members).
@@ -134,6 +135,76 @@ func registerOnSave(api fiber.Router, d Deps) {
 			return moneyError(c, err)
 		}
 		if err := d.Money.SetRequestFeed(c.Context(), auth.UserID(c), id, body.Visibility); err != nil {
+			return moneyError(c, err)
+		}
+		return c.JSON(fiber.Map{"ok": true})
+	})
+	// Likes and comments (only on items the person can see).
+	//	PUT    /api/onsave/feed/like              {item, liked}
+	//	GET    /api/onsave/feed/comments?item=…
+	//	POST   /api/onsave/feed/comments          {item, body, author_name}
+	//	DELETE /api/onsave/feed/comments/:id
+	o.Put("/feed/like", func(c fiber.Ctx) error {
+		var body struct {
+			Item  string `json:"item"`
+			Liked bool   `json:"liked"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return moneyError(c, err)
+		}
+		n, liked, err := d.Money.SetLike(c.Context(), auth.UserID(c), body.Item, body.Liked)
+		if err != nil {
+			return moneyError(c, err)
+		}
+		return c.JSON(fiber.Map{"likes": n, "liked": liked})
+	})
+	o.Get("/feed/comments", func(c fiber.Ctx) error {
+		list, err := d.Money.Comments(c.Context(), auth.UserID(c), c.Query("item"))
+		if err != nil {
+			return moneyError(c, err)
+		}
+		return c.JSON(fiber.Map{"comments": list})
+	})
+	o.Post("/feed/comments", func(c fiber.Ctx) error {
+		var body struct {
+			Item       string `json:"item"`
+			Body       string `json:"body"`
+			AuthorName string `json:"author_name"`
+		}
+		if err := decodeStrict(c, &body); err != nil {
+			return moneyError(c, err)
+		}
+		user := auth.UserID(c)
+		cm, parts, err := d.Money.AddComment(c.Context(), user, body.Item, body.AuthorName, body.Body)
+		if err != nil {
+			return moneyError(c, err)
+		}
+		for _, p := range parts {
+			if p == user {
+				continue
+			}
+			text, who := cm.Body, cm.Author
+			d.Push.Notify(p, func(lang string) push.Message {
+				name := who
+				if name == "" {
+					name = pick(lang, "Someone", "Quelqu'un")
+				}
+				return push.Message{
+					Title: pick(lang, name+" commented on your activity", name+" a commenté votre activité"),
+					Body:  text,
+					URL:   "/onsave/activity",
+					Tag:   "feed-" + body.Item,
+				}
+			})
+		}
+		return c.Status(fiber.StatusCreated).JSON(cm)
+	})
+	o.Delete("/feed/comments/:id", func(c fiber.Ctx) error {
+		id, err := loanID(c, "id")
+		if err != nil {
+			return moneyError(c, err)
+		}
+		if err := d.Money.DeleteComment(c.Context(), auth.UserID(c), id); err != nil {
 			return moneyError(c, err)
 		}
 		return c.JSON(fiber.Map{"ok": true})

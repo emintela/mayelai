@@ -112,6 +112,9 @@ type FeedItem struct {
 	RequestID   *uuid.UUID `json:"request_id,omitempty"` // yours to set privacy on
 	Privacy     string     `json:"privacy,omitempty"`    // how you appear on it to others
 	PrivacyOwn  bool       `json:"privacy_own"`          // set on this item (not your default)
+	Likes       int        `json:"likes"`
+	Liked       bool       `json:"liked"` // you liked it
+	Comments    int        `json:"comments"`
 	At          time.Time  `json:"at"`
 }
 
@@ -132,54 +135,16 @@ type feedReq struct {
 	loanClosed        *time.Time
 }
 
-// Feed returns the newest items for the person, privacy applied.
+// Feed returns the newest items for the person, privacy applied, with their
+// likes and comments counts.
 func (s *Store) Feed(ctx context.Context, user, filter string, limit int) ([]FeedItem, error) {
 	if !FeedFilters[filter] {
 		filter = "all"
 	}
-	reqs, err := s.feedRequests(ctx, user, limit)
+	out, _, err := s.visibleItems(ctx, user, limit, nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	groupItems, groupUsers, err := s.feedGroupEvents(ctx, user, limit)
-	if err != nil {
-		return nil, err
-	}
-
-	ids := map[string]bool{user: true}
-	for _, q := range reqs {
-		ids[q.r.ownerID] = true
-		if q.r.counterpartyUserID != "" {
-			ids[q.r.counterpartyUserID] = true
-		}
-	}
-	for _, u := range groupUsers {
-		if u != "" {
-			ids[u] = true
-		}
-	}
-	settings, err := s.feedSettingsFor(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-
-	out := []FeedItem{}
-	for _, q := range reqs {
-		out = append(out, requestItems(q, user, settings)...)
-	}
-	for i, it := range groupItems {
-		u := groupUsers[i]
-		if !it.WhoYou && u != "" {
-			switch settings[u].Visibility {
-			case "private":
-				continue
-			case "hide_name":
-				it.Who, it.WhoHidden = "", true
-			}
-		}
-		out = append(out, it)
-	}
-
 	kept := out[:0]
 	for _, it := range out {
 		switch filter {
@@ -202,7 +167,75 @@ func (s *Store) Feed(ctx context.Context, user, filter string, limit int) ([]Fee
 	if len(kept) > limit {
 		kept = kept[:limit]
 	}
+	if err := s.attachSocial(ctx, user, kept); err != nil {
+		return nil, err
+	}
 	return kept, nil
+}
+
+// visibleItems builds the items the person may see, optionally for one request
+// or one group only. parts maps each item to the accounts involved in it.
+func (s *Store) visibleItems(ctx context.Context, user string, limit int, onlyReq, onlyGroup *uuid.UUID) ([]FeedItem, map[string][]string, error) {
+	var reqs []feedReq
+	var groupItems []FeedItem
+	var groupUsers []string
+	var err error
+	if onlyGroup == nil {
+		if reqs, err = s.feedRequests(ctx, user, limit, onlyReq); err != nil {
+			return nil, nil, err
+		}
+	}
+	if onlyReq == nil {
+		if groupItems, groupUsers, err = s.feedGroupEvents(ctx, user, limit, onlyGroup); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	ids := map[string]bool{user: true}
+	for _, q := range reqs {
+		ids[q.r.ownerID] = true
+		if q.r.counterpartyUserID != "" {
+			ids[q.r.counterpartyUserID] = true
+		}
+	}
+	for _, u := range groupUsers {
+		if u != "" {
+			ids[u] = true
+		}
+	}
+	settings, err := s.feedSettingsFor(ctx, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	out := []FeedItem{}
+	parts := map[string][]string{}
+	for _, q := range reqs {
+		involved := []string{q.r.ownerID}
+		if q.r.counterpartyUserID != "" && q.r.counterpartyUserID != q.r.ownerID {
+			involved = append(involved, q.r.counterpartyUserID)
+		}
+		for _, it := range requestItems(q, user, settings) {
+			parts[it.ID] = involved
+			out = append(out, it)
+		}
+	}
+	for i, it := range groupItems {
+		u := groupUsers[i]
+		if !it.WhoYou && u != "" {
+			switch settings[u].Visibility {
+			case "private":
+				continue
+			case "hide_name":
+				it.Who, it.WhoHidden = "", true
+			}
+		}
+		if u != "" {
+			parts[it.ID] = []string{u}
+		}
+		out = append(out, it)
+	}
+	return out, parts, nil
 }
 
 func (s *Store) feedSettingsFor(ctx context.Context, ids map[string]bool) (map[string]FeedSettings, error) {
@@ -242,19 +275,19 @@ const feedConnections = `
 		UNION SELECT owner_id FROM money_requests WHERE counterparty_user_id = $1
 	)`
 
-func (s *Store) feedRequests(ctx context.Context, user string, limit int) ([]feedReq, error) {
+func (s *Store) feedRequests(ctx context.Context, user string, limit int, only *uuid.UUID) ([]feedReq, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH `+feedConnections+`
 		SELECT `+reqCols+`, owner_feed, counterparty_feed,
 			(SELECT l.status FROM money_loans l WHERE l.id = money_requests.loan_id),
 			(SELECT l.closed_at FROM money_loans l WHERE l.id = money_requests.loan_id)
 		FROM money_requests
-		WHERE status <> 'cancelled' AND (
+		WHERE status <> 'cancelled' AND ($3::uuid IS NULL OR id = $3) AND (
 			owner_id = $1 OR counterparty_user_id = $1
 			OR (status IN ('sent', 'received') AND (
 				owner_id IN (SELECT uid FROM conn) OR counterparty_user_id IN (SELECT uid FROM conn)))
 		)
-		ORDER BY updated_at DESC LIMIT $2`, user, limit)
+		ORDER BY updated_at DESC LIMIT $2`, user, limit, only)
 	if err != nil {
 		return nil, err
 	}
@@ -378,26 +411,26 @@ func requestItems(q feedReq, viewer string, settings map[string]FeedSettings) []
 
 // feedGroupEvents: joins, confirmed contributions and payouts in the person's
 // groups. The second list holds each event's member account ("" if none).
-func (s *Store) feedGroupEvents(ctx context.Context, user string, limit int) ([]FeedItem, []string, error) {
+func (s *Store) feedGroupEvents(ctx context.Context, user string, limit int, only *uuid.UUID) ([]FeedItem, []string, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH mine AS (
 			SELECT g.id, g.name, g.currency, g.amount_cents,
 				(SELECT count(*) FROM money_group_members c WHERE c.group_id = g.id) AS n
-			FROM money_groups g WHERE `+myGroupWhere+`
+			FROM money_groups g WHERE `+myGroupWhere+` AND ($3::uuid IS NULL OR g.id = $3)
 		)
-		SELECT kind, gid, gname, who, uid, round, cents, currency, at FROM (
-			SELECT 'joined' AS kind, mine.id AS gid, mine.name AS gname, m.name AS who, COALESCE(m.user_id, '') AS uid,
+		SELECT kind, gid, gname, mid, who, uid, round, cents, currency, at FROM (
+			SELECT 'joined' AS kind, mine.id AS gid, mine.name AS gname, m.id AS mid, m.name AS who, COALESCE(m.user_id, '') AS uid,
 				NULL::int AS round, 0::bigint AS cents, mine.currency, m.created_at AS at
 			FROM money_group_members m JOIN mine ON mine.id = m.group_id
 			UNION ALL
-			SELECT 'paid', mine.id, mine.name, m.name, COALESCE(m.user_id, ''), p.round, mine.amount_cents, mine.currency, p.received_at
+			SELECT 'paid', mine.id, mine.name, m.id, m.name, COALESCE(m.user_id, ''), p.round, mine.amount_cents, mine.currency, p.received_at
 			FROM money_group_payments p JOIN money_group_members m ON m.id = p.member_id JOIN mine ON mine.id = p.group_id
 			WHERE p.received_at IS NOT NULL
 			UNION ALL
-			SELECT 'payout', mine.id, mine.name, m.name, COALESCE(m.user_id, ''), po.round, mine.amount_cents * mine.n, mine.currency, po.paid_at
+			SELECT 'payout', mine.id, mine.name, m.id, m.name, COALESCE(m.user_id, ''), po.round, mine.amount_cents * mine.n, mine.currency, po.paid_at
 			FROM money_group_payouts po JOIN mine ON mine.id = po.group_id
 			JOIN money_group_members m ON m.group_id = po.group_id AND m.position = po.round
-		) e ORDER BY at DESC LIMIT $2`, user, limit)
+		) e ORDER BY at DESC LIMIT $2`, user, limit, only)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -405,17 +438,17 @@ func (s *Store) feedGroupEvents(ctx context.Context, user string, limit int) ([]
 	items, users := []FeedItem{}, []string{}
 	for rows.Next() {
 		var it FeedItem
-		var gid uuid.UUID
+		var gid, mid uuid.UUID
 		var uid string
 		var cents int64
-		if err := rows.Scan(&it.Kind, &gid, &it.GroupName, &it.Who, &uid, &it.Round, &cents, &it.Currency, &it.At); err != nil {
+		if err := rows.Scan(&it.Kind, &gid, &it.GroupName, &mid, &it.Who, &uid, &it.Round, &cents, &it.Currency, &it.At); err != nil {
 			return nil, nil, err
 		}
 		round := 0
 		if it.Round != nil {
 			round = *it.Round
 		}
-		it.ID = "g:" + it.Kind + ":" + gid.String() + ":" + it.Who + ":" + strconv.Itoa(round)
+		it.ID = "g:" + it.Kind + ":" + gid.String() + ":" + mid.String() + ":" + strconv.Itoa(round)
 		it.GroupID = &gid
 		it.Group, it.Done = true, true
 		it.WhoYou = uid != "" && uid == user

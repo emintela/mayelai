@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Check, EyeOff, HandCoins, Lock, Plus, ShieldCheck, Users, X } from "lucide-react";
+import { useUser } from "@clerk/clerk-react";
+import { Check, EyeOff, HandCoins, Heart, Loader2, Lock, MessageCircle, Plus, Send, ShieldCheck, Trash2, Users, X } from "lucide-react";
 import { errorText, useApi } from "@/lib/api";
 import { useLang, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -222,6 +223,101 @@ function ItemPrivacySheet({ it, settings, onClose, onChanged }) {
   );
 }
 
+function CommentsSheet({ it, onClose, onCount }) {
+  const t = useT();
+  const api = useApi();
+  const lang = useLang();
+  const { user } = useUser();
+  const [list, setList] = useState(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    api
+      .feedComments(it.id)
+      .then((d) => setList(d.comments))
+      .catch((e) => setError(errorText(e)));
+  }, [api, it.id]);
+  const send = async (e) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const c = await api.addFeedComment(it.id, text.trim(), user?.firstName || "");
+      setList((l) => [...(l || []), c]);
+      setText("");
+      onCount(1);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (c) => {
+    try {
+      await api.deleteFeedComment(c.id);
+      setList((l) => l.filter((x) => x.id !== c.id));
+      onCount(-1);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  return (
+    <Sheet title={t("fdComments")} onClose={onClose}>
+      <p className="text-[13px] leading-snug">
+        <Sentence it={it} />
+      </p>
+      <div className="max-h-[45vh] space-y-3 overflow-y-auto">
+        {!list && !error && <Spinner />}
+        {list?.length === 0 && <p className="py-4 text-center text-sm text-os-muted">{t("fdNoComments")}</p>}
+        {list?.map((c) => (
+          <div key={c.id} className="flex gap-2.5">
+            {c.author_hidden ? (
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-os-line-soft text-os-muted">
+                <EyeOff className="h-4 w-4" aria-hidden="true" />
+              </span>
+            ) : (
+              <Avatar name={c.author} size={32} />
+            )}
+            <div className="min-w-0 flex-1 rounded-2xl bg-os-card px-3 py-2">
+              <p className="text-[13px]">
+                <b className="font-semibold">{c.author_you ? t("fdYou") : c.author_hidden ? t("fdSomeone") : c.author}</b>
+                <span className="text-os-muted"> · {when(c.at, lang)}</span>
+              </p>
+              <p className="whitespace-pre-wrap break-words text-[14.5px] leading-snug">{c.body}</p>
+            </div>
+            {c.can_delete && (
+              <button type="button" onClick={() => remove(c)} aria-label={t("fdDelete")} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-os-muted hover:bg-os-line-soft hover:text-os-danger">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+      <form onSubmit={send} className="flex items-end gap-2">
+        <label className="sr-only" htmlFor="feed-comment">
+          {t("fdCommentPh")}
+        </label>
+        <textarea
+          id="feed-comment"
+          rows={1}
+          maxLength={300}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={t("fdCommentPh")}
+          className="min-h-12 flex-1 resize-none rounded-2xl border border-os-line bg-os-card px-4 py-3 text-base outline-none focus:border-os-brand focus:ring-2 focus:ring-os-brand/25"
+        />
+        <button type="submit" disabled={busy || !text.trim()} aria-label={t("fdSend")} className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-os-btn text-white disabled:opacity-40">
+          {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
+        </button>
+      </form>
+      <p className="text-center text-[11.5px] leading-snug text-os-muted">{t("fdCommentsNote")}</p>
+    </Sheet>
+  );
+}
+
 // ---------- parts ----------
 
 function GroupsStrip({ groups }) {
@@ -290,7 +386,7 @@ function Leading({ it }) {
   return <Avatar name={name} size={44} />;
 }
 
-function FeedRow({ it, onPrivacy }) {
+function FeedRow({ it, onPrivacy, onLike, onComments }) {
   const t = useT();
   const lang = useLang();
   const dir = direction(it);
@@ -329,10 +425,30 @@ function FeedRow({ it, onPrivacy }) {
           {body}
         </Link>
       ) : (
-        <div className="flex gap-3 px-4 py-3.5">{body}</div>
+        <div className="flex gap-3 px-4 pb-2 pt-3.5">{body}</div>
       )}
-      {it.request_id && (
-        <div className="flex justify-end px-4 pb-2.5">
+      <div className="flex items-center gap-1 pb-2 pl-[68px] pr-4">
+        <button
+          type="button"
+          onClick={() => onLike(it)}
+          aria-pressed={!!it.liked}
+          aria-label={t(it.liked ? "fdUnlike" : "fdLike")}
+          className={cn("inline-flex h-9 items-center gap-1.5 rounded-full px-2 text-[13px] font-semibold transition hover:bg-os-line-soft", it.liked ? "text-[#d9467f]" : "text-os-muted")}
+        >
+          <Heart className="h-[18px] w-[18px]" fill={it.liked ? "currentColor" : "none"} aria-hidden="true" />
+          {it.likes > 0 && <span>{it.likes}</span>}
+        </button>
+        <button
+          type="button"
+          onClick={() => onComments(it)}
+          aria-label={t("fdComments")}
+          className="inline-flex h-9 items-center gap-1.5 rounded-full px-2 text-[13px] font-semibold text-os-muted transition hover:bg-os-line-soft"
+        >
+          <MessageCircle className="h-[18px] w-[18px]" aria-hidden="true" />
+          {it.comments > 0 && <span>{it.comments}</span>}
+        </button>
+        <span className="flex-1" />
+        {it.request_id && (
           <button
             type="button"
             onClick={() => onPrivacy(it)}
@@ -341,8 +457,8 @@ function FeedRow({ it, onPrivacy }) {
           >
             <Icon className="h-3.5 w-3.5" aria-hidden="true" /> {t(`fdShort_${it.privacy}`)}
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </li>
   );
 }
@@ -359,6 +475,7 @@ export default function Activity() {
   const [error, setError] = useState(null);
   const [privacy, setPrivacy] = useState(params.get("privacy") === "1");
   const [itemPriv, setItemPriv] = useState(null);
+  const [commentsFor, setCommentsFor] = useState(null);
 
   const load = useCallback(() => {
     api
@@ -387,6 +504,20 @@ export default function Activity() {
     if (params.get("privacy")) setParams({}, { replace: true });
   }, [params, setParams]);
   const closeItem = useCallback(() => setItemPriv(null), []);
+  const closeComments = useCallback(() => setCommentsFor(null), []);
+  const patch = useCallback((id, fn) => setFeed((f) => (f ? { ...f, items: f.items.map((x) => (x.id === id ? fn(x) : x)) } : f)), []);
+  const like = useCallback(
+    (it) => {
+      const liked = !it.liked;
+      patch(it.id, (x) => ({ ...x, liked, likes: Math.max(0, (x.likes || 0) + (liked ? 1 : -1)) }));
+      api
+        .likeItem(it.id, liked)
+        .then((r) => patch(it.id, (x) => ({ ...x, liked: r.liked, likes: r.likes })))
+        .catch(() => patch(it.id, (x) => ({ ...x, liked: it.liked, likes: it.likes })));
+    },
+    [api, patch]
+  );
+  const countComments = useCallback((d) => commentsFor && patch(commentsFor.id, (x) => ({ ...x, comments: Math.max(0, (x.comments || 0) + d) })), [commentsFor, patch]);
   const settings = feed?.settings;
   const items = feed?.items ?? [];
 
@@ -439,7 +570,7 @@ export default function Activity() {
       {items.length > 0 && (
         <ul className={cn(card, "overflow-hidden")}>
           {items.map((it) => (
-            <FeedRow key={it.id} it={it} onPrivacy={setItemPriv} />
+            <FeedRow key={it.id} it={it} onPrivacy={setItemPriv} onLike={like} onComments={setCommentsFor} />
           ))}
         </ul>
       )}
@@ -455,6 +586,7 @@ export default function Activity() {
           }}
         />
       )}
+      {commentsFor && <CommentsSheet it={commentsFor} onClose={closeComments} onCount={countComments} />}
       {itemPriv && <ItemPrivacySheet it={itemPriv} settings={settings} onClose={closeItem} onChanged={load} />}
     </div>
   );
