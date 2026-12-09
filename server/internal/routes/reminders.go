@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 
 	"mayelai/server/internal/money"
@@ -30,6 +31,28 @@ func roundReminderMessage(r money.RoundReminder, lang string) push.Message {
 		}
 		m.Body = pick(lang, "Pay "+amount+" to "+r.RecipientName+", then tap I paid.", "Payez "+amount+" à "+r.RecipientName+", puis touchez J'ai payé.")
 		m.URL = group + "/pay"
+	case "pay_late", "pay_late_week":
+		if r.Kind == "pay_late_week" {
+			m.Title = pick(lang, "Round "+n+" of "+r.GroupName+" is a week late", "Le tour "+n+" de "+r.GroupName+" a une semaine de retard")
+		} else {
+			m.Title = pick(lang, "Round "+n+" of "+r.GroupName+" is late", "Le tour "+n+" de "+r.GroupName+" est en retard")
+		}
+		due := dueText(r.DueDate, lang)
+		m.Body = pick(lang, "Your "+amount+" for "+r.RecipientName+" was due "+due+". Pay, then tap I paid.",
+			"Vos "+amount+" pour "+r.RecipientName+" étaient dus le "+due+". Payez, puis touchez J'ai payé.")
+		m.URL = group + "/pay"
+		m.Tag = "late-" + r.GroupID.String() + "-" + n
+	case "organizer_late":
+		names := strings.Join(r.Unpaid, ", ")
+		if len(r.Unpaid) == 1 {
+			m.Title = pick(lang, r.Unpaid[0]+" hasn't paid round "+n+" of "+r.GroupName, r.Unpaid[0]+" n'a pas payé le tour "+n+" de "+r.GroupName)
+		} else {
+			c := strconv.Itoa(len(r.Unpaid))
+			m.Title = pick(lang, c+" members haven't paid round "+n+" of "+r.GroupName, c+" membres n'ont pas payé le tour "+n+" de "+r.GroupName)
+		}
+		m.Body = pick(lang, names+". It was due "+dueText(r.DueDate, lang)+". Tap to send a reminder.",
+			names+". C'était dû le "+dueText(r.DueDate, lang)+". Touchez pour envoyer un rappel.")
+		m.Tag = "late-org-" + r.GroupID.String() + "-" + n
 	case "receive_tomorrow":
 		m.Title = pick(lang, "Your turn tomorrow in "+r.GroupName, "C'est votre tour demain dans "+r.GroupName)
 		m.Body = pick(lang, "You receive "+pot+" in round "+n+".", "Vous recevez "+pot+" au tour "+n+".")
